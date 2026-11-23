@@ -5,6 +5,9 @@ on:
     - cron: "5 */4 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: write  # ← ЭТО КРИТИЧЕСКИ ВАЖНО для git push
+
 jobs:
   post:
     runs-on: ubuntu-latest
