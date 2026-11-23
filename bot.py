@@ -442,23 +442,44 @@ def post_to_telegram(text, image_path=None):
     if not TG_TOKEN or not TG_CHANNEL:
         return
     print("\n[-] Публикуем в Telegram...")
-    if image_path and os.path.exists(image_path):
+    
+    for attempt in range(1, 4):  # 3 попытки с задержкой
         try:
-            with open(image_path, "rb") as photo:
-                files = {'photo': ('image.jpg', photo, 'image/jpeg')}
-                r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
-                                  data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
-                                  files=files, timeout=60)
-            print("✅ Telegram: фото+текст" if r.status_code == 200 else f"❌ ТГ: {r.text}")
+            if image_path and os.path.exists(image_path):
+                with open(image_path, "rb") as photo:
+                    files = {'photo': ('image.jpg', photo, 'image/jpeg')}
+                    r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
+                                      data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
+                                      files=files, timeout=60)
+                
+                if r.status_code == 429:
+                    # Telegram просит подождать
+                    retry_after = r.json().get("parameters", {}).get("retry_after", 30)
+                    print(f"    ⚠️ Telegram 429: жду {retry_after}с (попытка {attempt}/3)...")
+                    time.sleep(retry_after + 5)  # +5 секунд запас
+                    continue
+                
+                print("✅ Telegram: фото+текст" if r.status_code == 200 else f"❌ ТГ: {r.text}")
+                return  # успех или другая ошибка — выходим
+            
+            else:
+                r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                                  json={"chat_id": TG_CHANNEL, "text": text[:1024]}, timeout=60)
+                
+                if r.status_code == 429:
+                    retry_after = r.json().get("parameters", {}).get("retry_after", 30)
+                    print(f"    ⚠️ Telegram 429: жду {retry_after}с (попытка {attempt}/3)...")
+                    time.sleep(retry_after + 5)
+                    continue
+                
+                print("✅ Telegram: текст" if r.status_code == 200 else f"❌ ТГ: {r.text}")
+                return
+                
         except Exception as e:
-            print(f"⚠️ Ошибка ТГ: {e}")
-    else:
-        try:
-            r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                              json={"chat_id": TG_CHANNEL, "text": text[:1024]}, timeout=60)
-            print("✅ Telegram: текст" if r.status_code == 200 else f"❌ ТГ: {r.text}")
-        except Exception as e:
-            print(f"⚠️ Ошибка ТГ: {e}")
+            print(f"⚠️ Ошибка ТГ (попытка {attempt}): {e}")
+            time.sleep(5 * attempt)
+    
+    print("❌ Telegram: не удалось опубликовать после 3 попыток")
 
 
 # =====================================================
