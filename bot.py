@@ -489,5 +489,5 @@ if __name__ == "__main__":
         print("🚀 Локальный режим (цикл)")
         while True:
             run_once()
-            print(f"\n💤 Ждём 3 ч...\n")
-            time.sleep(10800)
+            print(f"\n💤 Ждём 4 ч...\n")
+            time.sleep(14400)
