@@ -5,6 +5,7 @@ import os
 import base64
 import io
 import json
+import textwrap
 from PIL import Image, ImageDraw, ImageFont
 
 # ================= НАСТРОЙКИ (из окружения) =================
@@ -32,9 +33,7 @@ IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-# ====================================================================
-# ВСТАВЬТЕ СЮДА ПРОМПТ ВАШЕЙ НИШИ (см. 3 варианта ниже)
-# ====================================================================
+# ================= ПРОМПТ: ЭСТЕТИКА И АТМОСФЕРА =================
 PROMPT = """
 Ты — автор атмосферных постов для канала об эстетике, ностальгии и настроении.
 
@@ -58,11 +57,18 @@ PROMPT = """
 ТЕКСТ: [короткий атмосферный текст с вопросом в конце]
 ПРОМПТ: [описание сцены на английском]
 """
-# ====================================================================
+
+# ================= ОСИ РАЗНООБРАЗИЯ =================
+AX_TIME   = ["рассвет", "полдень", "золотой час", "сумерки", "глубокая ночь", "раннее утро"]
+AX_SEASON = ["весна", "лето", "осень", "зима", "межсезонье"]
+AX_PLACE  = ["мегаполис", "провинция", "интерьер", "побережье", "горы", "лес", "транспорт", "крыши"]
+AX_MOOD   = ["уют", "меланхолия", "умиротворение", "одиночество", "предвкушение", "тихая тревога"]
+AX_STYLE  = ["35mm плёнка", "полароид", "кинокадр", "акварель", "ч/б фото", "мягкая цифровая живопись"]
+AX_SENSE  = ["свет", "звук", "запах", "текстура", "температура"]
 
 
 # =====================================================
-# 1. ИСТОРИЯ ТЕМ (защита от повторов)
+# 1. ИСТОРИЯ ТЕМ
 # =====================================================
 def load_used_topics():
     if os.path.exists(USED_TOPICS_FILE):
@@ -86,8 +92,22 @@ def save_used_topics(topics_set):
 USED_TOPICS = load_used_topics()
 
 
+def variety_block():
+    """Случайные оси + анти-клише + запрет недавних тем — против однообразия."""
+    recent = random.sample(sorted(USED_TOPICS), min(8, len(USED_TOPICS))) if USED_TOPICS else []
+    return (
+        "\n\nОБЯЗАТЕЛЬНЫЕ ОСИ ЭТОЙ СЦЕНЫ (используй именно их, чтобы посты не были однообразными):\n"
+        f"время={random.choice(AX_TIME)}; сезон={random.choice(AX_SEASON)}; "
+        f"место={random.choice(AX_PLACE)}; настроение={random.choice(AX_MOOD)}; "
+        f"визуальный стиль={random.choice(AX_STYLE)}; сенсорный фокус={random.choice(AX_SENSE)}.\n"
+        "АНТИ-КЛИШЕ: не делай очередной 'дождь за окном + кофе', 'неон в лужах', 'кот на подоконнике'. "
+        "Если берёшь знакомый образ — поверни его необычно.\n"
+        f"НЕ ПОВТОРЯЙ недавние темы и близкие варианты: {'; '.join(recent)}\n"
+    )
+
+
 # =====================================================
-# 2. УТИЛИТЫ
+# 2. УТИЛИТЫ + GEMINI
 # =====================================================
 def _extract(response, marker, next_markers):
     i = response.find(marker)
@@ -112,7 +132,7 @@ def _gemini_call(model, prompt, sess):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     return sess.post(url, json={
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.9, "maxOutputTokens": 1500},
+        "generationConfig": {"temperature": 0.95, "maxOutputTokens": 1500},
     }, timeout=(15, 240))
 
 
@@ -155,7 +175,7 @@ def generate_post():
 
     for attempt in range(1, 6):
         try:
-            response = ask_llm(PROMPT)
+            response = ask_llm(PROMPT + variety_block())
 
             theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
@@ -186,13 +206,17 @@ def generate_post():
 
 
 # =====================================================
-# 4. КАРТИНКИ: GEMINI (основной) + CLOUDFLARE (фолбэк)
+# 4. КАРТИНКИ: GEMINI + CLOUDFLARE (flux-1-dev)
 # =====================================================
+CLEAN_IMG_SUFFIX = (
+    ", clean coherent photograph, natural lighting, sharp focus, "
+    "no artifacts, no distortions, no deformed anatomy, no extra limbs, "
+    "no gibberish symbols, no text, no letters, no watermark"
+)
+
+
 def generate_image_gemini(prompt):
-    final_prompt = (
-        f"{prompt}, cinematic composition, highly detailed, 8k, "
-        f"ABSOLUTELY NO TEXT, NO LETTERS, NO WORDS, NO SIGNS, NO WATERMARK"
-    )
+    final_prompt = f"{prompt}{CLEAN_IMG_SUFFIX}"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent"
     sess = _gemini_session()
 
@@ -235,20 +259,18 @@ def generate_image_gemini(prompt):
 
 
 def generate_image_cloudflare(prompt):
-    final_prompt = (
-        f"{prompt}, highly detailed, cinematic lighting, 8k, "
-        f"ABSOLUTELY NO TEXT, NO LETTERS, NO WORDS, NO SIGNS, NO WATERMARK"
-    )
+    final_prompt = f"{prompt}{CLEAN_IMG_SUFFIX}"
+    # flux-1-dev качественнее и чище, чем schnell (меньше артефактов)
     url = (f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
-           f"/ai/run/@cf/black-forest-labs/flux-1-schnell")
+           f"/ai/run/@cf/black-forest-labs/flux-1-dev")
     sess = requests.Session()
     sess.headers.update({"Authorization": f"Bearer {CF_API_TOKEN}"})
     sess.proxies = {}
 
     for attempt in range(1, 4):
-        print(f"[-] Cloudflare-картинка (попытка {attempt}/3)...")
+        print(f"[-] Cloudflare-картинка dev (попытка {attempt}/3)...")
         try:
-            r = sess.post(url, json={"prompt": final_prompt}, timeout=(10, 120))
+            r = sess.post(url, json={"prompt": final_prompt}, timeout=(10, 180))
             if r.status_code != 200:
                 print(f"⚠️ Cloudflare HTTP {r.status_code}: {r.text[:150]}")
                 time.sleep(2 * attempt)
@@ -285,27 +307,13 @@ def make_image(prompt):
         img = generate_image_gemini(prompt)
         if img:
             return img
-        print("    ⚠️ Gemini-картинка не получилась, падаю на Cloudflare...")
+        print("    ⚠️ Gemini-картинка не получилась, падаю на Cloudflare dev...")
     return generate_image_cloudflare(prompt)
 
 
 # =====================================================
-# 5. НАЛОЖЕНИЕ ЗАГОЛОВКА НА КАРТИНКУ
+# 5. НАЛОЖЕНИЕ ЗАГОЛОВКА
 # =====================================================
-def _load_font(size):
-    for path in [
-        "C:\\Windows\\Fonts\\arialbd.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    ]:
-        try:
-            return ImageFont.truetype(path, size)
-        except Exception:
-            continue
-    return ImageFont.load_default()
-
-
 def add_text_to_image(image_path, headline):
     if not headline or not os.path.exists(image_path):
         return image_path
@@ -328,7 +336,6 @@ def add_text_to_image(image_path, headline):
         if font is None:
             font = ImageFont.load_default()
 
-        import textwrap
         lines = textwrap.wrap(headline, width=22) or [headline]
         line_height = 58
         padding = 28
@@ -436,50 +443,57 @@ def post_to_vk(text, image_path=None):
 
 
 # =====================================================
-# 7. TELEGRAM
+# 7. TELEGRAM (с retry на 429)
 # =====================================================
 def post_to_telegram(text, image_path=None):
     if not TG_TOKEN or not TG_CHANNEL:
         return
     print("\n[-] Публикуем в Telegram...")
-    
-    for attempt in range(1, 4):  # 3 попытки с задержкой
+
+    max_attempts = 5
+    for attempt in range(1, max_attempts + 1):
         try:
             if image_path and os.path.exists(image_path):
                 with open(image_path, "rb") as photo:
                     files = {'photo': ('image.jpg', photo, 'image/jpeg')}
-                    r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
-                                      data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
-                                      files=files, timeout=60)
-                
-                if r.status_code == 429:
-                    # Telegram просит подождать
-                    retry_after = r.json().get("parameters", {}).get("retry_after", 30)
-                    print(f"    ⚠️ Telegram 429: жду {retry_after}с (попытка {attempt}/3)...")
-                    time.sleep(retry_after + 5)  # +5 секунд запас
-                    continue
-                
-                print("✅ Telegram: фото+текст" if r.status_code == 200 else f"❌ ТГ: {r.text}")
-                return  # успех или другая ошибка — выходим
-            
+                    r = requests.post(
+                        f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
+                        data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
+                        files=files, timeout=60
+                    )
             else:
-                r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                                  json={"chat_id": TG_CHANNEL, "text": text[:1024]}, timeout=60)
-                
-                if r.status_code == 429:
-                    retry_after = r.json().get("parameters", {}).get("retry_after", 30)
-                    print(f"    ⚠️ Telegram 429: жду {retry_after}с (попытка {attempt}/3)...")
-                    time.sleep(retry_after + 5)
-                    continue
-                
-                print("✅ Telegram: текст" if r.status_code == 200 else f"❌ ТГ: {r.text}")
-                return
-                
+                r = requests.post(
+                    f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                    json={"chat_id": TG_CHANNEL, "text": text[:1024]},
+                    timeout=60
+                )
+
+            if r.status_code == 429:
+                retry_after = r.json().get("parameters", {}).get("retry_after", 30)
+                wait = retry_after + 10 + (attempt * 5)
+                print(f"    ⚠️ Telegram 429: жду {wait}с (попытка {attempt}/{max_attempts})...")
+                time.sleep(wait)
+                continue
+
+            if r.status_code == 200:
+                print("✅ Telegram: опубликовано")
+                return True
+            if r.status_code == 403:
+                print(f"❌ ТГ 403: бот не админ канала. {r.text[:200]}")
+                return False
+            if r.status_code == 400:
+                print(f"❌ ТГ 400: неверный chat_id/caption. {r.text[:200]}")
+                return False
+
+            print(f"❌ ТГ HTTP {r.status_code}: {r.text[:200]}")
+            return False
+
         except Exception as e:
             print(f"⚠️ Ошибка ТГ (попытка {attempt}): {e}")
-            time.sleep(5 * attempt)
-    
-    print("❌ Telegram: не удалось опубликовать после 3 попыток")
+            time.sleep(10 * attempt)
+
+    print(f"❌ Telegram: не удалось после {max_attempts} попыток")
+    return False
 
 
 # =====================================================
@@ -500,7 +514,6 @@ def run_once():
     except Exception as e:
         print(f"💥 Критическая ошибка: {e}")
         import traceback; traceback.print_exc()
-
 
 if __name__ == "__main__":
     if os.getenv("RUN_ONCE") == "1":
