@@ -5,6 +5,7 @@ import os
 import base64
 import io
 import json
+import re
 import textwrap
 from PIL import Image, ImageDraw, ImageFont
 
@@ -27,29 +28,30 @@ GEMINI_MODELS = [
     "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash",
 ]
 
-# Художник — Gemini (nano banana). Cloudflare только аварийный запасной.
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
 IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-# ================= ПРОМПТ: ЭСТЕТИКА (масляная живопись) =================
+# ================= ПРОМПТ: ЭСТЕТИКА (масло, мазок) =================
 PROMPT = """
 Ты — автор атмосферных постов для канала об эстетике, ностальгии и настроении.
 
 ШАГ 1: ПРИДУМАЙ ТЕМУ.
 Хорошая тема — это конкретная, узнаваемая ситуация или место, которое вызывает эмоцию.
 Плохая тема — абстракция ('красота', 'природа', 'город').
-Примеры хороших тем: 'дождь за окном кафе в 9 вечера', 'пустая платформа метро в 6 утра',
-'запах старых книг в бабушкиной библиотеке', 'неон, отражающийся в лужах после дождя'.
 Тема должна быть ОДНОЙ конкретной сценой, не набором образов.
 
 ШАГ 2: НАПИШИ ПОСТ.
 1. ОЧЕНЬ КОРОТКИЙ текст (1-3 предложения, до 180 символов). Он должен вызывать ностальгию, уют или лёгкую меланхолию. Опиши ОДИН конкретный сенсорный détail: свет, звук, запах, текстуру. Без абстракций — только то, что можно почувствовать кожей.
 2. В конце задай ПРОСТОЙ вопрос, на который легко ответить в комментариях (например: 'А у вас было такое?', 'Куда бы вы сбежали прямо сейчас?').
 3. Придумай ЗАГОЛОВОК (до 30 символов) для наложения на картинку.
-4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. Это МАСЛЯНАЯ ЖИВОПИСЬ: thick impasto, bold visible brushstrokes, palette knife marks, raised paint ridges, visible canvas texture. Цвета ЛЮБЫЕ на твой выбор — палитру не ограничивай. Главное: чтобы читался мазок и фактура масла, а не фото. Следуй выбранному 'визуальный стиль' из осей. НЕ photorealistic, НЕ digital airbrush, НЕ 3d.
+4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. НАЧНИ с:
+   "Traditional oil painting on canvas, visible brushstrokes, palette knife texture,"
+   затем КРАТКО (до 25 слов) опиши сцену. Главное: мазок и фактура масла на КАЖДОЙ поверхности, видимый холст.
+   Цвета ЛЮБЫЕ на твой выбор. БЕЗ привязки к манере конкретного художника.
+   ЗАПРЕЩЕНО: smooth, flat shading, vector, airbrush, photo, 3d, текст/буквы/надписи на картинке.
 
 Формат ответа строго такой (без вступлений, без markdown):
 ТЕМА: [твоя тема, 5-10 слов]
@@ -58,66 +60,77 @@ PROMPT = """
 ПРОМПТ: [описание сцены на английском, oil painting]
 """
 
-# ================= ОСИ РАЗНООБРАЗИЯ (живописные) =================
+# ================= ОСИ РАЗНООБРАЗИЯ =================
 AX_TIME   = ["рассвет", "полдень", "золотой час", "сумерки", "глубокая ночь", "раннее утро"]
 AX_SEASON = ["весна", "лето", "осень", "зима", "межсезонье"]
 AX_PLACE  = ["мегаполис", "провинция", "интерьер", "побережье", "горы", "лес", "транспорт", "крыши"]
 AX_MOOD   = ["уют", "меланхолия", "умиротворение", "одиночество", "предвкушение", "тихая тревога"]
-AX_STYLE = [
-    "импасто мастихин, широкие рельефные мазки",
-    "вихревые мазки как у Ван Гога",
-    "классическая масляная живопись, видимый мазок и холст",
-    "экспрессивный импасто, густые мазки",
-]
+AX_STYLE  = ["широкий уверенный мазок, импасто", "мастихин, рельефная фактура краски",
+             "сухая кисть + густые мазки, видимый холст", "классическая масляная живопись, мягкий мазок с фактурой"]
 AX_SENSE  = ["свет", "звук", "запах", "текстура", "температура"]
 
-# Единый живописный стиль + анти-артефакт негативы (для обоих движков)
-PAINTERLY_SUFFIX = (
-    ", thick impasto oil painting, bold visible brushstrokes and palette knife marks, "
-    "raised paint ridges catching light, visible linen canvas texture, "
-    "any color palette (free choice of colors), expressive painterly strokes, "
-    "classical fine-art oil painting look, "
-    "no photorealism, no smooth digital airbrush, no 3d render, no anime, "
-    "no artifacts, no distortions, no deformed anatomy, no text, no letters, no watermark"
+# Масляный стиль + анти-гладкость/анти-артефакт (цвета любые)
+OIL_PREFIX = "Traditional oil painting on canvas, visible brushstrokes, palette knife texture, impasto. "
+OIL_SUFFIX = (
+    ", traditional oil painting on canvas, visible brushstrokes and palette knife texture, "
+    "impasto paint ridges catching light, linen canvas showing through, painterly not photographic, "
+    "any color palette (free choice of colors), "
+    "no smooth surfaces, no flat shading, no vector, no airbrush, no photorealism, no 3d, "
+    "no artifacts, no deformed anatomy, no text, no letters, no watermark"
 )
 
 
 # =====================================================
-# 1. ИСТОРИЯ ТЕМ
+# 1. УПОРЯДОЧЕННАЯ ИСТОРИЯ + ЗАЩИТА ОТ ПОВТОРОВ
 # =====================================================
-def load_used_topics():
+def load_history():
     if os.path.exists(USED_TOPICS_FILE):
         try:
             with open(USED_TOPICS_FILE, "r", encoding="utf-8") as f:
-                return set(json.load(f))
+                data = json.load(f)
+                if isinstance(data, list):
+                    return [d for d in data if isinstance(d, dict)]
         except Exception:
             pass
-    return set()
+    return []
 
 
-def save_used_topics(topics_set):
-    topics_list = list(topics_set)[-MAX_USED_TOPICS:]
+def save_history(lst):
     try:
         with open(USED_TOPICS_FILE, "w", encoding="utf-8") as f:
-            json.dump(topics_list, f, ensure_ascii=False)
+            json.dump(lst[-MAX_USED_TOPICS:], f, ensure_ascii=False)
     except Exception:
         pass
 
 
-USED_TOPICS = load_used_topics()
+HISTORY = load_history()
+USED_SET = {d.get("theme", "") for d in HISTORY}
 
 
 def variety_block():
-    recent = random.sample(sorted(USED_TOPICS), min(8, len(USED_TOPICS))) if USED_TOPICS else []
+    recent = [d.get("theme", "") for d in HISTORY[-10:]]   # реально последние 10
     return (
-        "\n\nОБЯЗАТЕЛЬНЫЕ ОСИ ЭТОЙ СЦЕНЫ (используй именно их, чтобы посты не были однообразными):\n"
+        f"\n\nОБЯЗАТЕЛЬНЫЕ ОСИ ЭТОЙ СЦЕНЫ (используй именно их, чтобы посты не были однообразными):\n"
         f"время={random.choice(AX_TIME)}; сезон={random.choice(AX_SEASON)}; "
         f"место={random.choice(AX_PLACE)}; настроение={random.choice(AX_MOOD)}; "
         f"визуальный стиль={random.choice(AX_STYLE)}; сенсорный фокус={random.choice(AX_SENSE)}.\n"
-        "АНТИ-КЛИШЕ: не делай очередной 'дождь за окном + кофе', 'неон в лужах', 'кот на подоконнике'. "
-        "Если берёшь знакомый образ — поверни его необычно.\n"
-        f"НЕ ПОВТОРЯЙ недавние темы и близкие варианты: {'; '.join(recent)}\n"
+        "АНТИ-КЛИШЕ и АНТИ-ПОВТОР: сцена, место, главный объект и ЗАГОЛОВОК должны быть "
+        "ПРИНЦИПИАЛЬНО другими, чем в недавних темах ниже. Не бери тот же транспорт/интерьер/образ. "
+        "Не повторяй недавние темы и близкие варианты: " + "; ".join(recent) + "\n"
     )
+
+
+def too_similar(theme, headline):
+    """Ловит близкие варианты ('трамвай' vs 'метро') и одинаковые заголовки."""
+    heads = [d.get("headline", "").lower() for d in HISTORY[-12:]]
+    if headline and headline.lower() in heads:
+        return True
+    nt = set(re.findall(r"[а-яё]{4,}", theme.lower()))
+    for d in HISTORY[-12:]:
+        ot = set(re.findall(r"[а-яё]{4,}", d.get("theme", "").lower()))
+        if nt and ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.5:
+            return True
+    return False
 
 
 # =====================================================
@@ -185,7 +198,7 @@ def ask_llm(prompt):
 # 3. ГЕНЕРАЦИЯ ПОСТА
 # =====================================================
 def generate_post():
-    print(f"\n[{time.strftime('%H:%M:%S')}] ИИ генерирует пост (в базе {len(USED_TOPICS)} тем)")
+    print(f"\n[{time.strftime('%H:%M:%S')}] ИИ генерирует пост (в базе {len(HISTORY)} тем)")
 
     for attempt in range(1, 6):
         try:
@@ -200,13 +213,14 @@ def generate_post():
                 print(f"    ⚠️ Попытка {attempt}: неполный ответ, повторяю...")
                 continue
 
-            norm_theme = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
-            if norm_theme in USED_TOPICS:
-                print(f"    ⚠️ Попытка {attempt}: тема «{theme}» уже была, повторяю...")
+            norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
+            if norm in USED_SET or too_similar(theme, headline):
+                print(f"    ⚠️ Попытка {attempt}: тема/заголовок похожи на недавние, повторяю...")
                 continue
 
-            USED_TOPICS.add(norm_theme)
-            save_used_topics(USED_TOPICS)
+            HISTORY.append({"theme": norm, "headline": headline})
+            USED_SET.add(norm)
+            save_history(HISTORY)
             print(f"✅ Пост готов! Тема: «{theme}»")
             print(f"   Заголовок: {headline}")
             return headline, text, img_prompt
@@ -222,19 +236,20 @@ def generate_post():
 # =====================================================
 # 4. КАРТИНКИ: GEMINI (художник) + CLOUDFLARE (запасной)
 # =====================================================
+def _final_prompt(prompt):
+    return f"{OIL_PREFIX}{prompt}{OIL_SUFFIX}"
+
+
 def generate_image_gemini(prompt):
-    final_prompt = f"Thick impasto oil painting, bold visible brushstrokes, palette knife, canvas texture. {prompt}{PAINTERLY_SUFFIX}"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent"
     sess = _gemini_session()
 
-    for attempt in range(1, 5):  # 4 попытки, чтобы дождаться квоты Gemini
+    for attempt in range(1, 5):
         try:
-            r = sess.post(url, json={
-                "contents": [{"parts": [{"text": final_prompt}]}],
-            }, timeout=(15, 240))
-
+            r = sess.post(url, json={"contents": [{"parts": [{"text": _final_prompt(prompt)}]}]},
+                          timeout=(15, 240))
             if r.status_code in (429, 503):
-                print(f"    ⚠️ Gemini-image {r.status_code}, жду 30с (попытка {attempt}/4)...")
+                print(f"    ⚠️ Gemini-image {r.status_code}, жду 30с ({attempt}/4)...")
                 time.sleep(30)
                 continue
             if r.status_code == 404:
@@ -245,15 +260,12 @@ def generate_image_gemini(prompt):
                 time.sleep(3 * attempt)
                 continue
 
-            data = r.json()
-            for cand in data.get("candidates", []):
+            for cand in r.json().get("candidates", []):
                 for part in cand.get("content", {}).get("parts", []):
                     inline = part.get("inlineData") or part.get("inline_data")
                     if inline and inline.get("data"):
-                        img_bytes = base64.b64decode(inline["data"])
-                        img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-                        img.save("temp_post.jpg", format="JPEG", quality=92,
-                                 optimize=False, progressive=False)
+                        img = Image.open(io.BytesIO(base64.b64decode(inline["data"]))).convert("RGB")
+                        img.save("temp_post.jpg", format="JPEG", quality=92, optimize=False, progressive=False)
                         print(f"✅ Gemini-картинка ({os.path.getsize('temp_post.jpg')} байт)")
                         return "temp_post.jpg"
 
@@ -266,7 +278,6 @@ def generate_image_gemini(prompt):
 
 
 def generate_image_cloudflare(prompt):
-    final_prompt = f"{prompt}{PAINTERLY_SUFFIX}"
     url = (f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
            f"/ai/run/@cf/black-forest-labs/flux-1-schnell")
     sess = requests.Session()
@@ -276,7 +287,7 @@ def generate_image_cloudflare(prompt):
     for attempt in range(1, 4):
         print(f"[-] Cloudflare-запасной (попытка {attempt}/3)...")
         try:
-            r = sess.post(url, json={"prompt": final_prompt}, timeout=(10, 180))
+            r = sess.post(url, json={"prompt": _final_prompt(prompt)}, timeout=(10, 180))
             if r.status_code != 200:
                 print(f"⚠️ Cloudflare HTTP {r.status_code}: {r.text[:150]}")
                 time.sleep(2 * attempt)
@@ -285,11 +296,10 @@ def generate_image_cloudflare(prompt):
             ct = r.headers.get("Content-Type", "")
             img_bytes = None
             if "json" in ct:
-                data = r.json()
-                result = data.get("result", {})
-                img_b64 = result.get("image") if isinstance(result, dict) else result
-                if img_b64:
-                    img_bytes = base64.b64decode(img_b64)
+                res = r.json().get("result", {})
+                b64 = res.get("image") if isinstance(res, dict) else res
+                if b64:
+                    img_bytes = base64.b64decode(b64)
             elif "image" in ct:
                 img_bytes = r.content
 
@@ -309,7 +319,6 @@ def generate_image_cloudflare(prompt):
 
 
 def make_image(prompt):
-    """Художник — Gemini. Cloudflare только если Gemini не смог (квота/сбой)."""
     if IMAGE_ENGINE == "gemini":
         img = generate_image_gemini(prompt)
         if img:
@@ -344,22 +353,19 @@ def add_text_to_image(image_path, headline):
             font = ImageFont.load_default()
 
         lines = textwrap.wrap(headline, width=22) or [headline]
-        line_height = 58
-        padding = 28
-        box_height = len(lines) * line_height + padding * 2
+        lh, pad = 58, 28
+        box = len(lines) * lh + pad * 2
 
         overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(overlay)
-        draw.rectangle([(0, h - box_height), (w, h)], fill=(0, 0, 0, 170))
+        ImageDraw.Draw(overlay).rectangle([(0, h - box), (w, h)], fill=(0, 0, 0, 170))
         img = Image.alpha_composite(img, overlay)
 
-        draw_text = ImageDraw.Draw(img)
-        y = h - box_height + padding
-        for line in lines:
-            bbox = draw_text.textbbox((0, 0), line, font=font)
-            x = (w - (bbox[2] - bbox[0])) / 2
-            draw_text.text((x, y), line, font=font, fill="white")
-            y += line_height
+        d = ImageDraw.Draw(img)
+        y = h - box + pad
+        for ln in lines:
+            bb = d.textbbox((0, 0), ln, font=font)
+            d.text(((w - (bb[2] - bb[0])) / 2, y), ln, font=font, fill="white")
+            y += lh
 
         img.convert("RGB").save(image_path, format="JPEG", quality=95)
         print(f"✅ Заголовок '{headline}' наложен на картинку")
@@ -374,52 +380,43 @@ def add_text_to_image(image_path, headline):
 # =====================================================
 def vk_request(method, token, **params):
     params.update({"access_token": token, "v": VK_API_VERSION})
-    r = requests.post(f"https://api.vk.com/method/{method}", data=params, timeout=60)
-    return r.json()
+    return requests.post(f"https://api.vk.com/method/{method}", data=params, timeout=60).json()
 
 
 def vk_upload_photo(image_path, gid):
-    last_err = None
-    for try_num in range(1, 4):
+    last = None
+    for t in range(1, 4):
         try:
             up = vk_request("photos.getWallUploadServer", VK_TOKEN, group_id=gid)
             if "error" in up:
                 raise RuntimeError(f"getWallUploadServer: {up['error']}")
-            upload_url = up["response"]["upload_url"]
-
             sess = requests.Session()
             sess.proxies = {}
             with open(image_path, "rb") as f:
-                r = sess.post(upload_url, files={"file1": ("upload.jpg", f, "image/jpeg")}, timeout=120)
-
+                r = sess.post(up["response"]["upload_url"],
+                              files={"file1": ("upload.jpg", f, "image/jpeg")}, timeout=120)
             try:
-                up_data = r.json()
+                ud = r.json()
             except Exception:
-                snippet = (r.text[:300] if r.text else "<пустое тело>")
-                raise RuntimeError(f"upload вернул НЕ JSON (status={r.status_code}): {snippet!r}")
-
-            if "error" in up_data:
-                raise RuntimeError(f"upload: {up_data['error']}")
-            if not up_data.get("photo"):
-                raise RuntimeError(f"upload вернул пустой photo: {up_data}")
-
-            save = vk_request("photos.saveWallPhoto", VK_TOKEN, group_id=gid, **up_data)
+                raise RuntimeError(f"upload не JSON ({r.status_code}): {r.text[:200]!r}")
+            if "error" in ud:
+                raise RuntimeError(f"upload: {ud['error']}")
+            if not ud.get("photo"):
+                raise RuntimeError(f"пустой photo: {ud}")
+            save = vk_request("photos.saveWallPhoto", VK_TOKEN, group_id=gid, **ud)
             if "error" in save:
                 raise RuntimeError(f"saveWallPhoto: {save['error']}")
-
-            photo = save["response"][0]
-            if photo["owner_id"] > 0:
-                print(f"    ⚠️ фото на ЛИЧНОЙ стене (owner={photo['owner_id']}). "
+            ph = save["response"][0]
+            if ph["owner_id"] > 0:
+                print(f"    ⚠️ фото на ЛИЧНОЙ стене (owner={ph['owner_id']}). "
                       f"Добавьте владельца user-токена в руководители сообщества!")
-            print(f"    [debug] upload ok на попытке {try_num}")
-            return f"photo{photo['owner_id']}_{photo['id']}"
-
+            print(f"    [debug] upload ok на попытке {t}")
+            return f"photo{ph['owner_id']}_{ph['id']}"
         except Exception as e:
-            last_err = e
-            print(f"    ⚠️ Попытка загрузки {try_num}/3: {e}")
-            time.sleep(2 * try_num)
-
-    raise RuntimeError(f"Не удалось загрузить фото за 3 попытки. Последняя ошибка: {last_err}")
+            last = e
+            print(f"    ⚠️ Попытка загрузки {t}/3: {e}")
+            time.sleep(2 * t)
+    raise RuntimeError(f"Не удалось загрузить фото за 3 попытки. Последняя ошибка: {last}")
 
 
 def post_to_vk(text, image_path=None):
@@ -427,24 +424,19 @@ def post_to_vk(text, image_path=None):
     if not VK_GROUP_TOKEN or not VK_GROUP_ID:
         print("⚠️ Пропускаю ВК.")
         return
-
     gid = str(VK_GROUP_ID).lstrip("-")
-    owner_id = -int(gid)
-
-    attachments = None
+    att = None
     if image_path and os.path.exists(image_path):
         print("    [1/2] Загружаю фото...")
         try:
-            attachments = vk_upload_photo(image_path, gid)
-            print(f"    ✅ Фото загружено: {attachments}")
+            att = vk_upload_photo(image_path, gid)
+            print(f"    ✅ Фото загружено: {att}")
         except Exception as e:
             print(f"    ⚠️ Не удалось загрузить фото: {e}")
-
     print("    [2/2] Публикую пост...")
-    params = {"owner_id": owner_id, "message": text, "from_group": 1}
-    if attachments:
-        params["attachments"] = attachments
-
+    params = {"owner_id": -int(gid), "message": text, "from_group": 1}
+    if att:
+        params["attachments"] = att
     post = vk_request("wall.post", VK_GROUP_TOKEN, **params)
     if "error" in post:
         print(f"    ❌ wall.post: {post['error']}")
@@ -453,57 +445,43 @@ def post_to_vk(text, image_path=None):
 
 
 # =====================================================
-# 7. TELEGRAM (с retry на 429)
+# 7. TELEGRAM (retry на 429)
 # =====================================================
 def post_to_telegram(text, image_path=None):
     if not TG_TOKEN or not TG_CHANNEL:
         return
     print("\n[-] Публикуем в Telegram...")
-
-    max_attempts = 5
-    for attempt in range(1, max_attempts + 1):
+    for attempt in range(1, 6):
         try:
             if image_path and os.path.exists(image_path):
-                with open(image_path, "rb") as photo:
-                    files = {'photo': ('image.jpg', photo, 'image/jpeg')}
-                    r = requests.post(
-                        f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
-                        data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
-                        files=files, timeout=60
-                    )
+                with open(image_path, "rb") as ph:
+                    r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
+                                      data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
+                                      files={"photo": ("image.jpg", ph, "image/jpeg")}, timeout=60)
             else:
-                r = requests.post(
-                    f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                    json={"chat_id": TG_CHANNEL, "text": text[:1024]},
-                    timeout=60
-                )
-
+                r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                                  json={"chat_id": TG_CHANNEL, "text": text[:1024]}, timeout=60)
             if r.status_code == 429:
-                retry_after = r.json().get("parameters", {}).get("retry_after", 30)
-                wait = retry_after + 10 + (attempt * 5)
-                print(f"    ⚠️ Telegram 429: жду {wait}с (попытка {attempt}/{max_attempts})...")
+                ra = r.json().get("parameters", {}).get("retry_after", 30)
+                wait = ra + 10 + attempt * 5
+                print(f"    ⚠️ Telegram 429: жду {wait}с ({attempt}/5)...")
                 time.sleep(wait)
                 continue
-
             if r.status_code == 200:
                 print("✅ Telegram: опубликовано")
-                return True
+                return
             if r.status_code == 403:
                 print(f"❌ ТГ 403: бот не админ канала. {r.text[:200]}")
-                return False
+                return
             if r.status_code == 400:
                 print(f"❌ ТГ 400: неверный chat_id/caption. {r.text[:200]}")
-                return False
-
+                return
             print(f"❌ ТГ HTTP {r.status_code}: {r.text[:200]}")
-            return False
-
+            return
         except Exception as e:
             print(f"⚠️ Ошибка ТГ (попытка {attempt}): {e}")
             time.sleep(10 * attempt)
-
-    print(f"❌ Telegram: не удалось после {max_attempts} попыток")
-    return False
+    print("❌ Telegram: не удалось после 5 попыток")
 
 
 # =====================================================
