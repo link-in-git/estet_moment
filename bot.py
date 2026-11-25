@@ -525,3 +525,17 @@ if __name__ == "__main__":
             run_once()
             print(f"\n💤 Ждём 4 ч...\n")
             time.sleep(14400)
+
+def vk_debug():
+    me = requests.post("https://api.vk.com/method/users.get",
+                       data={"access_token": VK_TOKEN, "v": VK_API_VERSION}).json()
+    uid = me["response"][0]["id"]
+    print("👤 user-token владелец id:", uid)
+
+    mgr = requests.post("https://api.vk.com/method/groups.getMembers",
+                        data={"access_token": VK_TOKEN, "v": VK_API_VERSION,
+                              "group_id": str(VK_GROUP_ID).lstrip("-"),
+                              "filter": "managers"}).json()
+    ids = [m.get("id") for m in mgr.get("response", {}).get("items", [])]
+    print("👥 руководители группы:", ids)
+    print("✅ владелец токена — руководитель?" , uid in ids)
