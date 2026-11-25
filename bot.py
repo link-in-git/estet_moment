@@ -64,15 +64,22 @@ AX_TIME   = ["рассвет", "полдень", "золотой час", "су�
 AX_SEASON = ["весна", "лето", "осень", "зима", "межсезонье"]
 AX_PLACE  = ["мегаполис", "провинция", "интерьер", "побережье", "горы", "лес", "транспорт", "крыши"]
 AX_MOOD   = ["уют", "меланхолия", "умиротворение", "одиночество", "предвкушение", "тихая тревога"]
-AX_STYLE  = ["масло импрессионизм", "масло мастихин", "масло реализм", "акварель", "гуашь", "пастель"]
+AX_STYLE = [
+    "импасто мастихин, завитки и вихри как у Ван Гога",
+    "романтический символизм, импасто, фиолетово-золотая палитра",
+    "классический масляный портрет, видимая текстура холста",
+    "импасто, кобальт-изумрудная палитра, широкие мазки",
+]
 AX_SENSE  = ["свет", "звук", "запах", "текстура", "температура"]
 
 # Единый живописный стиль + анти-артефакт негативы (для обоих движков)
 PAINTERLY_SUFFIX = (
-    ", oil painting on canvas, impressionist style, visible brushstrokes, "
-    "thick impasto texture, soft coherent forms, painterly, warm palette, "
-    "no photorealism, no artifacts, no distortions, no deformed anatomy, "
-    "no gibberish symbols, no text, no letters, no watermark"
+    ", thick impasto oil painting, palette knife strokes, raised paint ridges catching light, "
+    "visible linen canvas texture, rich saturated complementary palette "
+    "(violet-magenta-gold or cobalt-emerald), romantic symbolic dreamlike mood, "
+    "classical fine-art museum quality, "
+    "no photorealism, no smooth digital airbrush, no 3d render, no anime, "
+    "no artifacts, no distortions, no deformed anatomy, no text, no letters, no watermark"
 )
 
 
