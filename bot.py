@@ -260,15 +260,15 @@ def generate_image_gemini(prompt):
 
 def generate_image_cloudflare(prompt):
     final_prompt = f"{prompt}{CLEAN_IMG_SUFFIX}"
-    # flux-1-dev качественнее и чище, чем schnell (меньше артефактов)
+    # В Workers AI есть ТОЛЬКО schnell; dev не размещён (ошибка 7000)
     url = (f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
-           f"/ai/run/@cf/black-forest-labs/flux-1-dev")
+           f"/ai/run/@cf/black-forest-labs/flux-1-schnell")
     sess = requests.Session()
     sess.headers.update({"Authorization": f"Bearer {CF_API_TOKEN}"})
     sess.proxies = {}
 
     for attempt in range(1, 4):
-        print(f"[-] Cloudflare-картинка dev (попытка {attempt}/3)...")
+        print(f"[-] Cloudflare-картинка (попытка {attempt}/3)...")
         try:
             r = sess.post(url, json={"prompt": final_prompt}, timeout=(10, 180))
             if r.status_code != 200:
@@ -300,7 +300,6 @@ def generate_image_cloudflare(prompt):
             print(f"⚠️ Ошибка Cloudflare: {e}")
             time.sleep(3 * attempt)
     return None
-
 
 def make_image(prompt):
     if IMAGE_ENGINE == "gemini":
@@ -525,17 +524,3 @@ if __name__ == "__main__":
             run_once()
             print(f"\n💤 Ждём 4 ч...\n")
             time.sleep(14400)
-
-def vk_debug():
-    me = requests.post("https://api.vk.com/method/users.get",
-                       data={"access_token": VK_TOKEN, "v": VK_API_VERSION}).json()
-    uid = me["response"][0]["id"]
-    print("👤 user-token владелец id:", uid)
-
-    mgr = requests.post("https://api.vk.com/method/groups.getMembers",
-                        data={"access_token": VK_TOKEN, "v": VK_API_VERSION,
-                              "group_id": str(VK_GROUP_ID).lstrip("-"),
-                              "filter": "managers"}).json()
-    ids = [m.get("id") for m in mgr.get("response", {}).get("items", [])]
-    print("👥 руководители группы:", ids)
-    print("✅ владелец токена — руководитель?" , uid in ids)
