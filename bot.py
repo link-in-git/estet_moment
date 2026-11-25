@@ -49,8 +49,10 @@ PROMPT = """
 1. ОЧЕНЬ КОРОТКИЙ текст (1-3 предложения, до 180 символов). Он должен вызывать ностальгию, уют или лёгкую меланхолию. Опиши ОДИН конкретный сенсорный détail: свет, звук, запах, текстуру. Без абстракций — только то, что можно почувствовать кожей.
 2. В конце задай ПРОСТОЙ вопрос, на который легко ответить в комментариях (например: 'А у вас было такое?', 'Куда бы вы сбежали прямо сейчас?').
 3. Придумай ЗАГОЛОВОК (до 30 символов) для наложения на картинку.
-4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. Опиши сцену как МАСЛЯНУЮ ЖИВОПИСЬ: укажи освещение (golden hour, soft window light, warm lamp glow), настроение (moody, cozy, nostalgic, dreamy), стиль: oil painting, impressionist brushwork, canvas texture, painterly (НЕ photorealistic, НЕ 35mm film).
-СТРОГО ЗАПРЕЩЕНО: текст, буквы, надписи, логотипы, вывески со словами на картинке.
+4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. Это МАСЛЯНАЯ ЖИВОПИСЬ гуашью-импасто: "
+   "thick impasto, palette knife, raised paint ridges, visible canvas texture, swirling brushwork. "
+   "Палитра насыщенная комплементарная (violet+gold или cobalt+emerald). Настроение романтическое, символичное. "
+   "Следуй выбранному 'визуальный стиль' из осей. НЕ photorealistic, НЕ 35mm, НЕ digital airbrush.
 
 Формат ответа строго такой (без вступлений, без markdown):
 ТЕМА: [твоя тема, 5-10 слов]
@@ -224,7 +226,7 @@ def generate_post():
 # 4. КАРТИНКИ: GEMINI (художник) + CLOUDFLARE (запасной)
 # =====================================================
 def generate_image_gemini(prompt):
-    final_prompt = f"{prompt}{PAINTERLY_SUFFIX}"
+    final_prompt = f"Thick impasto oil painting, palette knife, canvas texture. {prompt}{PAINTERLY_SUFFIX}"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent"
     sess = _gemini_session()
 
