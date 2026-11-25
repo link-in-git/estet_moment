@@ -27,13 +27,14 @@ GEMINI_MODELS = [
     "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash",
 ]
 
+# Художник — Gemini (nano banana). Cloudflare только аварийный запасной.
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
 IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-# ================= ПРОМПТ: ЭСТЕТИКА И АТМОСФЕРА =================
+# ================= ПРОМПТ: ЭСТЕТИКА (масляная живопись) =================
 PROMPT = """
 Ты — автор атмосферных постов для канала об эстетике, ностальгии и настроении.
 
@@ -48,23 +49,31 @@ PROMPT = """
 1. ОЧЕНЬ КОРОТКИЙ текст (1-3 предложения, до 180 символов). Он должен вызывать ностальгию, уют или лёгкую меланхолию. Опиши ОДИН конкретный сенсорный détail: свет, звук, запах, текстуру. Без абстракций — только то, что можно почувствовать кожей.
 2. В конце задай ПРОСТОЙ вопрос, на который легко ответить в комментариях (например: 'А у вас было такое?', 'Куда бы вы сбежали прямо сейчас?').
 3. Придумай ЗАГОЛОВОК (до 30 символов) для наложения на картинку.
-4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. Опиши сцену как кадр из дорогого кино: укажи освещение (cinematic lighting, golden hour, neon glow, soft window light), настроение (moody, cozy, nostalgic, dreamy), стиль (photorealistic, 35mm film grain, highly detailed).
+4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. Опиши сцену как МАСЛЯНУЮ ЖИВОПИСЬ: укажи освещение (golden hour, soft window light, warm lamp glow), настроение (moody, cozy, nostalgic, dreamy), стиль: oil painting, impressionist brushwork, canvas texture, painterly (НЕ photorealistic, НЕ 35mm film).
 СТРОГО ЗАПРЕЩЕНО: текст, буквы, надписи, логотипы, вывески со словами на картинке.
 
 Формат ответа строго такой (без вступлений, без markdown):
 ТЕМА: [твоя тема, 5-10 слов]
 ЗАГОЛОВОК: [твой заголовок]
 ТЕКСТ: [короткий атмосферный текст с вопросом в конце]
-ПРОМПТ: [описание сцены на английском]
+ПРОМПТ: [описание сцены на английском, oil painting]
 """
 
-# ================= ОСИ РАЗНООБРАЗИЯ =================
+# ================= ОСИ РАЗНООБРАЗИЯ (живописные) =================
 AX_TIME   = ["рассвет", "полдень", "золотой час", "сумерки", "глубокая ночь", "раннее утро"]
 AX_SEASON = ["весна", "лето", "осень", "зима", "межсезонье"]
 AX_PLACE  = ["мегаполис", "провинция", "интерьер", "побережье", "горы", "лес", "транспорт", "крыши"]
 AX_MOOD   = ["уют", "меланхолия", "умиротворение", "одиночество", "предвкушение", "тихая тревога"]
-AX_STYLE  = ["35mm плёнка", "полароид", "кинокадр", "акварель", "ч/б фото", "мягкая цифровая живопись"]
+AX_STYLE  = ["масло импрессионизм", "масло мастихин", "масло реализм", "акварель", "гуашь", "пастель"]
 AX_SENSE  = ["свет", "звук", "запах", "текстура", "температура"]
+
+# Единый живописный стиль + анти-артефакт негативы (для обоих движков)
+PAINTERLY_SUFFIX = (
+    ", oil painting on canvas, impressionist style, visible brushstrokes, "
+    "thick impasto texture, soft coherent forms, painterly, warm palette, "
+    "no photorealism, no artifacts, no distortions, no deformed anatomy, "
+    "no gibberish symbols, no text, no letters, no watermark"
+)
 
 
 # =====================================================
@@ -93,7 +102,6 @@ USED_TOPICS = load_used_topics()
 
 
 def variety_block():
-    """Случайные оси + анти-клише + запрет недавних тем — против однообразия."""
     recent = random.sample(sorted(USED_TOPICS), min(8, len(USED_TOPICS))) if USED_TOPICS else []
     return (
         "\n\nОБЯЗАТЕЛЬНЫЕ ОСИ ЭТОЙ СЦЕНЫ (используй именно их, чтобы посты не были однообразными):\n"
@@ -107,7 +115,7 @@ def variety_block():
 
 
 # =====================================================
-# 2. УТИЛИТЫ + GEMINI
+# 2. УТИЛИТЫ + GEMINI (текст)
 # =====================================================
 def _extract(response, marker, next_markers):
     i = response.find(marker)
@@ -206,29 +214,22 @@ def generate_post():
 
 
 # =====================================================
-# 4. КАРТИНКИ: GEMINI + CLOUDFLARE (flux-1-dev)
+# 4. КАРТИНКИ: GEMINI (художник) + CLOUDFLARE (запасной)
 # =====================================================
-CLEAN_IMG_SUFFIX = (
-    ", clean coherent photograph, natural lighting, sharp focus, "
-    "no artifacts, no distortions, no deformed anatomy, no extra limbs, "
-    "no gibberish symbols, no text, no letters, no watermark"
-)
-
-
 def generate_image_gemini(prompt):
-    final_prompt = f"{prompt}{CLEAN_IMG_SUFFIX}"
+    final_prompt = f"{prompt}{PAINTERLY_SUFFIX}"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent"
     sess = _gemini_session()
 
-    for attempt in range(1, 4):
+    for attempt in range(1, 5):  # 4 попытки, чтобы дождаться квоты Gemini
         try:
             r = sess.post(url, json={
                 "contents": [{"parts": [{"text": final_prompt}]}],
             }, timeout=(15, 240))
 
             if r.status_code in (429, 503):
-                print(f"    ⚠️ Gemini-image {r.status_code}, жду 25с...")
-                time.sleep(25)
+                print(f"    ⚠️ Gemini-image {r.status_code}, жду 30с (попытка {attempt}/4)...")
+                time.sleep(30)
                 continue
             if r.status_code == 404:
                 print(f"    ⚠️ Модели {GEMINI_IMAGE_MODEL} нет для картинок")
@@ -259,8 +260,7 @@ def generate_image_gemini(prompt):
 
 
 def generate_image_cloudflare(prompt):
-    final_prompt = f"{prompt}{CLEAN_IMG_SUFFIX}"
-    # В Workers AI есть ТОЛЬКО schnell; dev не размещён (ошибка 7000)
+    final_prompt = f"{prompt}{PAINTERLY_SUFFIX}"
     url = (f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
            f"/ai/run/@cf/black-forest-labs/flux-1-schnell")
     sess = requests.Session()
@@ -268,7 +268,7 @@ def generate_image_cloudflare(prompt):
     sess.proxies = {}
 
     for attempt in range(1, 4):
-        print(f"[-] Cloudflare-картинка (попытка {attempt}/3)...")
+        print(f"[-] Cloudflare-запасной (попытка {attempt}/3)...")
         try:
             r = sess.post(url, json={"prompt": final_prompt}, timeout=(10, 180))
             if r.status_code != 200:
@@ -301,12 +301,14 @@ def generate_image_cloudflare(prompt):
             time.sleep(3 * attempt)
     return None
 
+
 def make_image(prompt):
+    """Художник — Gemini. Cloudflare только если Gemini не смог (квота/сбой)."""
     if IMAGE_ENGINE == "gemini":
         img = generate_image_gemini(prompt)
         if img:
             return img
-        print("    ⚠️ Gemini-картинка не получилась, падаю на Cloudflare dev...")
+        print("    ⚠️ Gemini не смог, аварийно дорисовываю Cloudflare...")
     return generate_image_cloudflare(prompt)
 
 
@@ -400,6 +402,9 @@ def vk_upload_photo(image_path, gid):
                 raise RuntimeError(f"saveWallPhoto: {save['error']}")
 
             photo = save["response"][0]
+            if photo["owner_id"] > 0:
+                print(f"    ⚠️ фото на ЛИЧНОЙ стене (owner={photo['owner_id']}). "
+                      f"Добавьте владельца user-токена в руководители сообщества!")
             print(f"    [debug] upload ok на попытке {try_num}")
             return f"photo{photo['owner_id']}_{photo['id']}"
 
@@ -514,6 +519,7 @@ def run_once():
         print(f"💥 Критическая ошибка: {e}")
         import traceback; traceback.print_exc()
 
+
 if __name__ == "__main__":
     if os.getenv("RUN_ONCE") == "1":
         print("🚀 Режим одного прогона (GitHub Actions)")
@@ -522,5 +528,5 @@ if __name__ == "__main__":
         print("🚀 Локальный режим (цикл)")
         while True:
             run_once()
-            print(f"\n💤 Ждём 4 ч...\n")
+            print("\n💤 Ждём 4 ч...\n")
             time.sleep(14400)
