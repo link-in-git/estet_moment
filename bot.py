@@ -49,10 +49,7 @@ PROMPT = """
 1. ОЧЕНЬ КОРОТКИЙ текст (1-3 предложения, до 180 символов). Он должен вызывать ностальгию, уют или лёгкую меланхолию. Опиши ОДИН конкретный сенсорный détail: свет, звук, запах, текстуру. Без абстракций — только то, что можно почувствовать кожей.
 2. В конце задай ПРОСТОЙ вопрос, на который легко ответить в комментариях (например: 'А у вас было такое?', 'Куда бы вы сбежали прямо сейчас?').
 3. Придумай ЗАГОЛОВОК (до 30 символов) для наложения на картинку.
-4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. Это МАСЛЯНАЯ ЖИВОПИСЬ гуашью-импасто: "
-   "thick impasto, palette knife, raised paint ridges, visible canvas texture, swirling brushwork. "
-   "Палитра насыщенная комплементарная (violet+gold или cobalt+emerald). Настроение романтическое, символичное. "
-   "Следуй выбранному 'визуальный стиль' из осей. НЕ photorealistic, НЕ 35mm, НЕ digital airbrush.
+4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. Это МАСЛЯНАЯ ЖИВОПИСЬ: thick impasto, bold visible brushstrokes, palette knife marks, raised paint ridges, visible canvas texture. Цвета ЛЮБЫЕ на твой выбор — палитру не ограничивай. Главное: чтобы читался мазок и фактура масла, а не фото. Следуй выбранному 'визуальный стиль' из осей. НЕ photorealistic, НЕ digital airbrush, НЕ 3d.
 
 Формат ответа строго такой (без вступлений, без markdown):
 ТЕМА: [твоя тема, 5-10 слов]
@@ -67,19 +64,19 @@ AX_SEASON = ["весна", "лето", "осень", "зима", "межсезо
 AX_PLACE  = ["мегаполис", "провинция", "интерьер", "побережье", "горы", "лес", "транспорт", "крыши"]
 AX_MOOD   = ["уют", "меланхолия", "умиротворение", "одиночество", "предвкушение", "тихая тревога"]
 AX_STYLE = [
-    "импасто мастихин, завитки и вихри как у Ван Гога",
-    "романтический символизм, импасто, фиолетово-золотая палитра",
-    "классический масляный портрет, видимая текстура холста",
-    "импасто, кобальт-изумрудная палитра, широкие мазки",
+    "импасто мастихин, широкие рельефные мазки",
+    "вихревые мазки как у Ван Гога",
+    "классическая масляная живопись, видимый мазок и холст",
+    "экспрессивный импасто, густые мазки",
 ]
 AX_SENSE  = ["свет", "звук", "запах", "текстура", "температура"]
 
 # Единый живописный стиль + анти-артефакт негативы (для обоих движков)
 PAINTERLY_SUFFIX = (
-    ", thick impasto oil painting, palette knife strokes, raised paint ridges catching light, "
-    "visible linen canvas texture, rich saturated complementary palette "
-    "(violet-magenta-gold or cobalt-emerald), romantic symbolic dreamlike mood, "
-    "classical fine-art museum quality, "
+    ", thick impasto oil painting, bold visible brushstrokes and palette knife marks, "
+    "raised paint ridges catching light, visible linen canvas texture, "
+    "any color palette (free choice of colors), expressive painterly strokes, "
+    "classical fine-art oil painting look, "
     "no photorealism, no smooth digital airbrush, no 3d render, no anime, "
     "no artifacts, no distortions, no deformed anatomy, no text, no letters, no watermark"
 )
@@ -226,7 +223,7 @@ def generate_post():
 # 4. КАРТИНКИ: GEMINI (художник) + CLOUDFLARE (запасной)
 # =====================================================
 def generate_image_gemini(prompt):
-    final_prompt = f"Thick impasto oil painting, palette knife, canvas texture. {prompt}{PAINTERLY_SUFFIX}"
+    final_prompt = f"Thick impasto oil painting, bold visible brushstrokes, palette knife, canvas texture. {prompt}{PAINTERLY_SUFFIX}"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent"
     sess = _gemini_session()
 
