@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUN_ONCE: "1"
-      NICHE: "insight"          # или archive / aesthetics
+      NICHE: "aesthetics"
       USED_TOPICS_FILE: "used_topics.json"
       TG_TOKEN: ${{ secrets.TG_TOKEN }}
       TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
