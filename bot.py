@@ -14,10 +14,14 @@ NICHE = os.getenv("NICHE", "insight")   # insight | archive | aesthetics
 
 TG_TOKEN = os.getenv("TG_TOKEN", "")
 TG_CHANNEL = os.getenv("TG_CHANNEL", "")
+TG_CHANNEL_URL = os.getenv("TG_CHANNEL_URL", "")  # @channel или t.me/channel
+
 VK_TOKEN = os.getenv("VK_TOKEN", "")
 VK_GROUP_TOKEN = os.getenv("VK_GROUP_TOKEN", "")
 VK_GROUP_ID = os.getenv("VK_GROUP_ID", "")
+VK_GROUP_URL = os.getenv("VK_GROUP_URL", "")  # vk.com/group
 VK_API_VERSION = "5.199"
+
 CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "")
 CF_API_TOKEN = os.getenv("CF_API_TOKEN", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -148,7 +152,7 @@ PROMPTS = {
 """,
 }
 
-# ================= SUBJECTS (дедуп перифраз; Архив без жёсткого списка) =================
+# ================= SUBJECTS =================
 SUBJECTS = {
 "insight": {
     "прокрастинация": ["откладыв", "прокрастин", "дедлайн", "до последн"],
@@ -189,7 +193,7 @@ OIL_SUFFIX = (
 
 
 # =====================================================
-# 0. ОЧИСТКА ТЕКСТА (*, **, #, `)
+# 0. ОЧИСТКА ТЕКСТА
 # =====================================================
 def _clean(s):
     s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
@@ -477,10 +481,11 @@ def vk_upload_photo(image_path, gid):
             up = vk_request("photos.getWallUploadServer", VK_TOKEN, group_id=gid)
             if "error" in up:
                 raise RuntimeError(f"getWallUploadServer: {up['error']}")
+            upload_url = up["response"]["upload_url"]
             sess = requests.Session()
             sess.proxies = {}
             with open(image_path, "rb") as f:
-                r = sess.post(up["response"]["upload_url"],
+                r = sess.post(upload_url,
                               files={"file1": ("upload.jpg", f, "image/jpeg")}, timeout=120)
             try:
                 ud = r.json()
@@ -508,41 +513,55 @@ def post_to_vk(text, image_path=None):
     if not VK_GROUP_TOKEN or not VK_GROUP_ID:
         print("⚠️ пропуск ВК")
         return
+    if not image_path or not os.path.exists(image_path):
+        print("🚫 Нет фото — ВК НЕ публикуем")
+        return
+
     gid = str(VK_GROUP_ID).lstrip("-")
-    att = None
-    if image_path and os.path.exists(image_path):
-        try:
-            att = vk_upload_photo(image_path, gid)
-            print(f"    ✅ фото: {att}")
-        except Exception as e:
-            print(f"    ⚠️ фото не загружено: {e}")
-    params = {"owner_id": -int(gid), "message": text, "from_group": 1}
-    if att:
-        params["attachments"] = att
+    owner_id = -int(gid)
+
+    print("    [1/2] Загружаю фото...")
+    try:
+        att = vk_upload_photo(image_path, gid)
+        print(f"    ✅ Фото: {att}")
+    except Exception as e:
+        print(f"    🚫 Фото не загружено: {e} — ВК НЕ публикуем")
+        return
+
+    # Кросс-промо: добавляем ссылку на ТГ
+    if TG_CHANNEL_URL:
+        text = f"{text}\n\nПодписывайтесь также в Telegram: {TG_CHANNEL_URL}"
+
+    print("    [2/2] Публикую пост...")
+    params = {"owner_id": owner_id, "message": text, "from_group": 1, "attachments": att}
     post = vk_request("wall.post", VK_GROUP_TOKEN, **params)
     if "error" in post:
         print(f"    ❌ wall.post: {post['error']}")
     else:
-        print(f"    ✅ ВК ID: {post['response']['post_id']}")
+        print(f"    ✅ ВК опубликован. ID: {post['response']['post_id']}")
 
 
 # =====================================================
-# 7. TELEGRAM (retry 429)
+# 7. TELEGRAM
 # =====================================================
 def post_to_telegram(text, image_path=None):
     if not TG_TOKEN or not TG_CHANNEL:
         return
     print("\n[-] Telegram...")
+    if not image_path or not os.path.exists(image_path):
+        print("🚫 Нет фото — Telegram НЕ публикуем")
+        return
+
+    # Кросс-промо: добавляем ссылку на ВК
+    if VK_GROUP_URL:
+        text = f"{text}\n\nПодписывайтесь также в ВК: {VK_GROUP_URL}"
+
     for attempt in range(1, 6):
         try:
-            if image_path and os.path.exists(image_path):
-                with open(image_path, "rb") as ph:
-                    r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
-                                      data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
-                                      files={"photo": ("image.jpg", ph, "image/jpeg")}, timeout=60)
-            else:
-                r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                                  json={"chat_id": TG_CHANNEL, "text": text[:1024]}, timeout=60)
+            with open(image_path, "rb") as ph:
+                r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
+                                  data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
+                                  files={"photo": ("image.jpg", ph, "image/jpeg")}, timeout=60)
             if r.status_code == 429:
                 ra = r.json().get("parameters", {}).get("retry_after", 30)
                 wait = ra + 10 + attempt * 5
@@ -561,7 +580,7 @@ def post_to_telegram(text, image_path=None):
 
 
 # =====================================================
-# 8. ПРОГОН: НЕТ ФОТО — НЕ ПОСТИМ
+# 8. ПРОГОН
 # =====================================================
 def run_once():
     try:
