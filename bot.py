@@ -9,68 +9,195 @@ import re
 import textwrap
 from PIL import Image, ImageDraw, ImageFont
 
-# ================= НАСТРОЙКИ (из окружения) =================
+# ================= НАСТРОЙКИ =================
+NICHE = os.getenv("NICHE", "insight")   # insight | archive | aesthetics
+
 TG_TOKEN = os.getenv("TG_TOKEN", "")
 TG_CHANNEL = os.getenv("TG_CHANNEL", "")
-
 VK_TOKEN = os.getenv("VK_TOKEN", "")
 VK_GROUP_TOKEN = os.getenv("VK_GROUP_TOKEN", "")
 VK_GROUP_ID = os.getenv("VK_GROUP_ID", "")
 VK_API_VERSION = "5.199"
-
 CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "")
 CF_API_TOKEN = os.getenv("CF_API_TOKEN", "")
-
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_PROXY = os.getenv("GEMINI_PROXY", "")
 GEMINI_MODELS = [
     "gemini-flash-latest", "gemini-flash-lite-latest",
     "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash",
 ]
-
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
 IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
-
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-# ================= ПРОМПТ: ЭСТЕТИКА (масло, мазок) =================
-PROMPT = """
-Ты — автор атмосферных постов для канала об эстетике, ностальгии и настроении.
+# ================= ШИРОКИЕ ОБЛАСТИ (ИИ ищет тему сам) =================
+BROAD_DOMAINS = {
+"insight": [
+    "познание и мышление", "эмоции и стресс", "сон и циркадные ритмы", "мотивация и дофамин",
+    "привычки и поведение", "социальные эффекты и сравнение", "отношения и коммуникация",
+    "деньги и решения", "работа и продуктивность", "память и обучение", "восприятие и иллюзии",
+    "возраст и развитие", "еда и тело", "цифровая среда и внимание", "юмор и креативность",
+    "страхи и избегание", "выбор и перегрузка", "одиночество и принадлежность", "уверенность и самооценка",
+    "прокрастинация и саморегуляция", "внимание и отвлечения", "награда и удовольствие", "конфликт и переговоры",
+    "доверие и обман", "память тела и осанка", "дыхание и успокоение", "свет и настроение", "порядок и хаос",
+],
+"archive": [
+    "океан и глубины", "космос и астрономия", "земля и климат", "физика и парадоксы", "химия и материалы",
+    "биология и эволюция", "мозг и восприятие", "медицина и тело", "история и археология",
+    "технологии и изобретения", "животные и поведение", "растения и грибы", "микромир и микроорганизмы",
+    "геология и минералы", "атмосфера и погода", "звук и акустика", "свет и оптика", "время и датировка",
+    "древние цивилизации", "забытые артефакты", "аномалии природы", "экстремальные среды", "симбиоз и паразитизм",
+    "регенерация и бессмертие клеток", "навигация и миграции", "биолюминесценция", "криптобиоз", "эхо и резонанс",
+],
+"aesthetics": [
+    "город и улицы", "природа и ландшафт", "интерьеры и комнаты", "транспорт и дороги", "времена суток",
+    "сезоны и погода", "вода и отражения", "свет и тени", "места встречи и расставания", "одиночество в толпе",
+    "окна и пороги", "крыши и высота", "побережье и горизонт", "лес и тропы", "дождь и после дождя",
+    "ночь и неон", "утро и тишина", "старые вещи и фактуры", "запахи и память", "звуки города",
+],
+}
 
-ШАГ 1: ПРИДУМАЙ ТЕМУ.
-Хорошая тема — это конкретная, узнаваемая ситуация или место, которое вызывает эмоцию.
-Плохая тема — абстракция ('красота', 'природа', 'город').
-Тема должна быть ОДНОЙ конкретной сценой, не набором образов.
+# ================= ПРОМПТЫ ПО НИШАМ =================
+PROMPTS = {
+"insight": """
+Ты — эксперт по популярной психологии и продуктивности. Канал «Инсайт дня».
 
-ШАГ 2: НАПИШИ ПОСТ.
-1. ОЧЕНЬ КОРОТКИЙ текст (1-3 предложения, до 180 символов). Он должен вызывать ностальгию, уют или лёгкую меланхолию. Опиши ОДИН конкретный сенсорный détail: свет, звук, запах, текстуру. Без абстракций — только то, что можно почувствовать кожей.
-2. В конце задай ПРОСТОЙ вопрос, на который легко ответить в комментариях (например: 'А у вас было такое?', 'Куда бы вы сбежали прямо сейчас?').
-3. Придумай ЗАГОЛОВОК (до 30 символов) для наложения на картинку.
-4. Напиши промпт для ИИ-художника на АНГЛИЙСКОМ. НАЧНИ с:
-   "Traditional oil painting on canvas, visible brushstrokes, palette knife texture,"
-   затем КРАТКО (до 25 слов) опиши сцену. Главное: мазок и фактура масла на КАЖДОЙ поверхности, видимый холст.
-   Цвета ЛЮБЫЕ на твой выбор. БЕЗ привязки к манере конкретного художника.
-   ЗАПРЕЩЕНО: smooth, flat shading, vector, airbrush, photo, 3d, текст/буквы/надписи на картинке.
+ШАГ 1: НАЙДИ ТЕМУ САМ, ВО ВСЕЙ ШИРОТЕ ТЕМАТИКИ.
+Тематика канала ШИРОКАЯ: познание, эмоции, сон, мотивация, привычки, социальные эффекты, отношения,
+деньги, работа, память, восприятие, возраст, тело, цифровая среда, юмор, страхи, выбор, одиночество и др.
+Выбирай ЛЮБУЮ подтему, в т.ч. редкую и неожиданную. Каждый пост — новая область/подтема.
+ОДНА конкретная проблема/ситуация на пост (не абстракция).
 
-Формат ответа строго такой (без вступлений, без markdown):
-ТЕМА: [твоя тема, 5-10 слов]
-ЗАГОЛОВОК: [твой заголовок]
-ТЕКСТ: [короткий атмосферный текст с вопросом в конце]
-ПРОМПТ: [описание сцены на английском, oil painting]
-"""
+ПРАВДИВОСТЬ (критично): только РЕАЛЬНЫЕ, научно подтверждённые факты и механизмы.
+НЕ выдумывай исследования, цифры, цитаты, названия институтов. Не уверен — пиши общий, но верный совет.
 
-# ================= ОСИ РАЗНООБРАЗИЯ =================
-AX_TIME   = ["рассвет", "полдень", "золотой час", "сумерки", "глубокая ночь", "раннее утро"]
-AX_SEASON = ["весна", "лето", "осень", "зима", "межсезонье"]
-AX_PLACE  = ["мегаполис", "провинция", "интерьер", "побережье", "горы", "лес", "транспорт", "крыши"]
-AX_MOOD   = ["уют", "меланхолия", "умиротворение", "одиночество", "предвкушение", "тихая тревога"]
-AX_STYLE  = ["широкий уверенный мазок, импасто", "мастихин, рельефная фактура краски",
-             "сухая кисть + густые мазки, видимый холст", "классическая масляная живопись, мягкий мазок с фактурой"]
-AX_SENSE  = ["свет", "звук", "запах", "текстура", "температура"]
+ШАГ 2: ПОСТ.
+1. Хук (первая строка, до 12 слов): цепляющее утверждение/вопрос, ломающее ожидание.
+2. Тело (400-600 символов): 2-3 применимых совета или объяснение механизма простым языком.
+   Короткие абзацы, эмодзи-якоря (🧠  🎯 💡).
+3. Финал: призыв '📌 Сохрани, чтобы не потерять' или 'Перешли тому, кому это нужно'
+   + ПРОСТОЙ вопрос для комментариев.
+4. ЗАГОЛОВОК до 35 символов для картинки.
+5. ПРОМПТ на АНГЛИЙСКОМ: начни с 'Surreal conceptual oil painting, visible brushstrokes, palette knife texture,'
+   затем КРАТКО (до 25 слов) сюрреалистичную ВИЗУАЛЬНУЮ МЕТАФОРУ проблемы (не человек за столом).
+   Мазок и фактура масла на каждой поверхности. Цвета любые. НЕ smooth/flat/vector/airbrush/photo/3d, без текста.
 
-# Масляный стиль + анти-гладкость/анти-артефакт (цвета любые)
-OIL_PREFIX = "Traditional oil painting on canvas, visible brushstrokes, palette knife texture, impasto. "
+Формат строго (без вступлений, без markdown):
+ТЕМА: [5-10 слов]
+ЗАГОЛОВОК: [...]
+ТЕКСТ: [хук + тело + призыв + вопрос]
+ПРОМПТ: [англ. метафора маслом]
+""",
+"archive": """
+Ты — ведущий канала «Архив необъяснимого»: о реальных загадках И об удивительных, но объяснимых явлениях.
+Честность важнее «загадочности». НЕ превращай объяснённое в тайну.
+
+ШАГ 1: НАЙДИ ТЕМУ САМ, ВО ВСЕЙ ШИРОТЕ ТЕМАТИКИ.
+Тематика ШИРОКАЯ: океан, космос, земля, физика, химия, биология, мозг, медицина, история, технологии,
+животные, растения, микромир, геология, атмосфера, звук, свет, древние цивилизации, артефакты, аномалии,
+экстремальные среды, симбиоз, регенерация, миграции, биолюминесценция и др.
+НЕ ограничивайся знаменитыми примерами и не крути одни и те же. Выбирай ЛЮБОЕ реальное явление,
+в т.ч. редкое и малоизвестное, из любой области. Каждый пост — новое явление/область.
+ОДНО конкретное явление на пост.
+
+ШАГ 2: ОПРЕДЕЛИ СТАТУС (обязательно).
+- Если наука в целом ОБЪЯСНИЛА механизм → статус «ОБЪЯСНЕНО, НО УДИВИТЕЛЬНО».
+  НЕ называй это загадкой/аномалией/необъяснимым. Дай ПРАВИЛЬНОЕ научное объяснение.
+  Спорными могут быть только детали, не сам механизм.
+- Если действительно ОТКРЫТО (автор/назначение/причина неизвестны) → статус «НАСТОЯЩАЯ ЗАГАДКА».
+  Тогда честно: 'учёные спорят', 'причина неизвестна', 'версий несколько'.
+НЕ романтизируй и не преувеличивай ('идеальная гладкость', 'менее миллиметра', 'сотни сразу').
+
+ПРАВДИВОСТЬ: только проверенные, «учебниковые» факты.
+ЗАПРЕЩЕНО: имена людей, названия вузов/институтов, точные годы и точные цифры.
+Вместо них: 'исследователи', 'в начале XX века', 'более двух тысяч лет назад', 'десятки шестерён', 'низкий гул'.
+Не соединяй два разных факта в один композитный образ (кровь и чернила — разные вещи).
+Поэтические метафоры — ТОЛЬКО в ПРОМПТЕ картинки, не в фактическом тексте.
+Термины точные: бронза КОРОРДИРУЕТ (не 'ржавеет'); древний вычислитель — не 'часы';
+не приписывай древнему современные механизмы без уверенности.
+
+ШАГ 3: ПОСТ.
+1. Хук (до 15 слов): интригующий, но БУКВАЛЬНО ПРАВДИВЫЙ; каждое утверждение — факт.
+   ЗАПРЕЩЕНО склеивать разные системы в один ложный образ.
+2. Строка статуса: '🔓 Объяснено, но удивительно' ИЛИ '🔒 Настоящая загадка'.
+3. Тело (400-600 символов): ЧТО это; ПРАВИЛЬНЫЙ механизм или что именно неизвестно; почему удивительно.
+   БЕЗ имён/вузов/годов/точных цифр. 2-3 коротких абзаца, эмодзи (🔬 🌊 🧬 ).
+4. Финал: ВОПРОС для комментариев + мягкий призыв подписаться.
+5. ЗАГОЛОВОК до 40 символов.
+6. ПРОМПТ на АНГЛИЙСКОМ: начни с 'Dark academic oil painting, chiaroscuro, dramatic candlelight, archival mystery, visible brushstrokes, canvas texture,'
+   затем КРАТКО (до 25 слов) сцену-иллюстрацию. Мазок и фактура масла. Цвета любые.
+   НЕ smooth/flat/vector/airbrush/photo/3d, без текста.
+
+САМОПРОВЕРКА перед выводом:
+- Не назвал ли объяснённое «загадкой»? Исправь.
+- Не свёл ли механизм к упрощению? Дай принятое объяснение.
+- Не смешаны ли разные факты/системы? Замени на верное.
+- Проверь термины и убери преувеличения/имена/годы/цифры.
+
+Формат строго (без вступлений, без markdown):
+ТЕМА: [5-10 слов]
+ЗАГОЛОВОК: [...]
+ТЕКСТ: [хук + статус + тело + вопрос + призыв]
+ПРОМПТ: [англ. сцена маслом]
+""",
+"aesthetics": """
+Ты — автор атмосферных постов канала «Эстетика момента».
+
+ШАГ 1: НАЙДИ ТЕМУ САМ, ВО ВСЕЙ ШИРОТЕ ТЕМАТИКИ.
+Тематика ШИРОКАЯ: город, природа, интерьеры, транспорт, времена суток, сезоны, погода, вода, свет,
+места встречи, одиночество, окна, крыши, побережье, лес, дождь, ночь, утро, старые вещи, запахи, звуки и др.
+Выбирай ЛЮБУЮ узнаваемую сцену, в т.ч. редкую. Каждый пост — новая сцена/область.
+ОДНА конкретная сцена на пост.
+
+ШАГ 2: ПОСТ.
+1. Очень короткий текст (1-3 предложения, до 180 символов): ностальгия/уют/меланхолия.
+   ОДИН сенсорный détail (свет/звук/запах/текстура).
+2. Финал: простой вопрос для комментариев.
+3. ЗАГОЛОВОК до 30 символов.
+4. ПРОМПТ на АНГЛИЙСКОМ: начни с 'Traditional oil painting on canvas, visible brushstrokes, palette knife texture, impasto,'
+   затем КРАТКО (до 25 слов) сцену. Мазок и фактура масла на каждой поверхности. Цвета любые.
+   НЕ smooth/flat/vector/airbrush/photo/3d, без текста.
+
+Формат строго (без вступлений, без markdown):
+ТЕМА: [5-10 слов]
+ЗАГОЛОВОК: [...]
+ТЕКСТ: [короткий текст + вопрос]
+ПРОМПТ: [англ. сцена маслом]
+""",
+}
+
+# ================= КАНОНИЧЕСКИЕ SUBJECTS (только Инсайт; Архив — без жёсткого списка) =================
+SUBJECTS = {
+"insight": {
+    "прокрастинация": ["откладыв", "прокрастин", "дедлайн", "до последн"],
+    "сон": ["сон", "спать", "бессон", "просып", "клонит"],
+    "сравнение/соцсети": ["сравнив", "соцсет", "лент", "чуж"],
+    "выгорание": ["выгор", "устал", "перегруз"],
+    "привычки": ["привыч", "рутин"],
+    "тревога/стресс": ["тревог", "стресс", "пережив"],
+    "память/внимание": ["памят", "вниман", "забыв", "концентр"],
+    "деньги": ["деньг", "трат", "бюджет", "зарплат"],
+    "отношения/границы": ["отношен", "границ", "отказ", "говорить нет"],
+    "мотивация": ["мотивац", "дофамин"],
+},
+"archive": {},          # ← убрано: не якорим и не ограничиваем Архив
+"aesthetics": {},
+}
+
+def subject_of(theme):
+    t = theme.lower()
+    for subj, kws in SUBJECTS.get(NICHE, {}).items():
+        if any(k in t for k in kws):
+            return subj
+    return None
+
+# ================= СТИЛЬ КАРТИНОК =================
+STYLE_PREFIX = {
+"insight": "Surreal conceptual oil painting, visible brushstrokes, palette knife texture, dreamlike metaphor. ",
+"archive": "Dark academic oil painting, chiaroscuro, dramatic candlelight, archival mystery, visible brushstrokes, canvas texture. ",
+"aesthetics": "Traditional oil painting on canvas, visible brushstrokes, palette knife texture, impasto. ",
+}
 OIL_SUFFIX = (
     ", traditional oil painting on canvas, visible brushstrokes and palette knife texture, "
     "impasto paint ridges catching light, linen canvas showing through, painterly not photographic, "
@@ -81,19 +208,24 @@ OIL_SUFFIX = (
 
 
 # =====================================================
-# 1. УПОРЯДОЧЕННАЯ ИСТОРИЯ + ЗАЩИТА ОТ ПОВТОРОВ
+# 1. ИСТОРИЯ + ЗАЩИТА ОТ ПОВТОРОВ
 # =====================================================
 def load_history():
     if os.path.exists(USED_TOPICS_FILE):
         try:
             with open(USED_TOPICS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                if isinstance(data, list):
-                    return [d for d in data if isinstance(d, dict)]
+            out = []
+            if isinstance(data, list):
+                for d in data:
+                    if isinstance(d, dict):
+                        out.append(d)
+                    elif isinstance(d, str):
+                        out.append({"theme": d, "headline": "", "subject": subject_of(d)})
+            return out
         except Exception:
             pass
     return []
-
 
 def save_history(lst):
     try:
@@ -102,39 +234,35 @@ def save_history(lst):
     except Exception:
         pass
 
-
 HISTORY = load_history()
 USED_SET = {d.get("theme", "") for d in HISTORY}
-
+USED_SUBJECTS = {d.get("subject") for d in HISTORY if d.get("subject")}
 
 def variety_block():
-    recent = [d.get("theme", "") for d in HISTORY[-10:]]   # реально последние 10
+    domain = random.choice(BROAD_DOMAINS.get(NICHE, ["любая область тематики"]))
+    recent = [d.get("theme", "") for d in HISTORY[-10:]]
     return (
-        f"\n\nОБЯЗАТЕЛЬНЫЕ ОСИ ЭТОЙ СЦЕНЫ (используй именно их, чтобы посты не были однообразными):\n"
-        f"время={random.choice(AX_TIME)}; сезон={random.choice(AX_SEASON)}; "
-        f"место={random.choice(AX_PLACE)}; настроение={random.choice(AX_MOOD)}; "
-        f"визуальный стиль={random.choice(AX_STYLE)}; сенсорный фокус={random.choice(AX_SENSE)}.\n"
-        "АНТИ-КЛИШЕ и АНТИ-ПОВТОР: сцена, место, главный объект и ЗАГОЛОВОК должны быть "
-        "ПРИНЦИПИАЛЬНО другими, чем в недавних темах ниже. Не бери тот же транспорт/интерьер/образ. "
-        "Не повторяй недавние темы и близкие варианты: " + "; ".join(recent) + "\n"
+        f"\n\nОБЛАСТЬ ДЛЯ ВДОХНОВЕНИЯ (можешь выйти за неё, если идея сильнее): {domain}.\n"
+        "ШИРОТА: охвати ВСЮ тематику канала; выбирай любую подтему, в т.ч. редкую и неожиданную; "
+        "не ограничивайся знаменитыми примерами и недавними областями. Каждый пост — новая область.\n"
+        "АНТИ-ПОВТОР: тема, главный объект и ЗАГОЛОВОК должны быть ПРИНЦИПИАЛЬНО другими, чем в недавних ниже.\n"
+        f"НЕ ПОВТОРЯЙ недавние темы и близкие варианты: {'; '.join(recent)}\n"
     )
 
-
 def too_similar(theme, headline):
-    """Ловит близкие варианты ('трамвай' vs 'метро') и одинаковые заголовки."""
     heads = [d.get("headline", "").lower() for d in HISTORY[-12:]]
     if headline and headline.lower() in heads:
         return True
-    nt = set(re.findall(r"[а-яё]{4,}", theme.lower()))
-    for d in HISTORY[-12:]:
-        ot = set(re.findall(r"[а-яё]{4,}", d.get("theme", "").lower()))
-        if nt and ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.5:
+    nt = {w[:6] for w in re.findall(r"[а-яё]{4,}", theme.lower())}
+    for d in HISTORY[-15:]:
+        ot = {w[:6] for w in re.findall(r"[а-яё]{4,}", d.get("theme", "").lower())}
+        if nt and ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.34:
             return True
     return False
 
 
 # =====================================================
-# 2. УТИЛИТЫ + GEMINI (текст)
+# 2. GEMINI (текст)
 # =====================================================
 def _extract(response, marker, next_markers):
     i = response.find(marker)
@@ -146,7 +274,6 @@ def _extract(response, marker, next_markers):
     end = min(ends) if ends else len(response)
     return response[start:end].strip().replace("**", "").replace("`", "").strip()
 
-
 def _gemini_session():
     sess = requests.Session()
     sess.headers.update({"x-goog-api-key": GEMINI_API_KEY})
@@ -154,14 +281,13 @@ def _gemini_session():
         sess.proxies = {"http": GEMINI_PROXY, "https": GEMINI_PROXY}
     return sess
 
-
 def _gemini_call(model, prompt, sess):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    temp = 0.4 if NICHE == "archive" else 0.9
     return sess.post(url, json={
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.95, "maxOutputTokens": 1500},
+        "generationConfig": {"temperature": temp, "maxOutputTokens": 1500},
     }, timeout=(15, 240))
-
 
 def ask_llm(prompt):
     sess = _gemini_session()
@@ -170,10 +296,10 @@ def ask_llm(prompt):
             try:
                 r = _gemini_call(model, prompt, sess)
             except requests.exceptions.Timeout:
-                print(f"    ⚠️ {model}: таймаут, беру след. модель...")
+                print(f"    ⚠️ {model}: таймаут, след. модель...")
                 break
             if r.status_code == 404:
-                print(f"    ⚠️ {model}: нет такой модели, пропускаю...")
+                print(f"    ⚠️ {model}: нет модели, пропускаю...")
                 break
             if r.status_code in (429, 503):
                 print(f"    ⚠️ {model}: {r.status_code}, жду 25с...")
@@ -198,52 +324,44 @@ def ask_llm(prompt):
 # 3. ГЕНЕРАЦИЯ ПОСТА
 # =====================================================
 def generate_post():
-    print(f"\n[{time.strftime('%H:%M:%S')}] ИИ генерирует пост (в базе {len(HISTORY)} тем)")
-
+    print(f"\n[{time.strftime('%H:%M:%S')}] Ниша={NICHE}, генерирую пост (в базе {len(HISTORY)} тем)")
     for attempt in range(1, 6):
         try:
-            response = ask_llm(PROMPT + variety_block())
-
+            response = ask_llm(PROMPTS[NICHE] + variety_block())
             theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
             text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"])
             img_prompt = _extract(response, "ПРОМПТ:", [])
-
             if not theme or not text or not img_prompt:
-                print(f"    ⚠️ Попытка {attempt}: неполный ответ, повторяю...")
+                print(f"    ⚠️ Попытка {attempt}: неполный ответ...")
                 continue
-
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
-            if norm in USED_SET or too_similar(theme, headline):
-                print(f"    ⚠️ Попытка {attempt}: тема/заголовок похожи на недавние, повторяю...")
+            subj = subject_of(theme)
+            if norm in USED_SET or too_similar(theme, headline) or (subj and subj in USED_SUBJECTS):
+                print(f"    ⚠️ Попытка {attempt}: тема/subject уже были, повторяю...")
                 continue
-
-            HISTORY.append({"theme": norm, "headline": headline})
+            HISTORY.append({"theme": norm, "headline": headline, "subject": subj})
             USED_SET.add(norm)
+            if subj:
+                USED_SUBJECTS.add(subj)
             save_history(HISTORY)
             print(f"✅ Пост готов! Тема: «{theme}»")
-            print(f"   Заголовок: {headline}")
             return headline, text, img_prompt
-
         except Exception as e:
             print(f"❌ Ошибка ИИ (попытка {attempt}): {e}")
             time.sleep(3 * attempt)
-
-    print("❌ Не удалось получить пост за 5 попыток")
     return "", "", ""
 
 
 # =====================================================
-# 4. КАРТИНКИ: GEMINI (художник) + CLOUDFLARE (запасной)
+# 4. КАРТИНКИ
 # =====================================================
 def _final_prompt(prompt):
-    return f"{OIL_PREFIX}{prompt}{OIL_SUFFIX}"
-
+    return f"{STYLE_PREFIX.get(NICHE, STYLE_PREFIX['aesthetics'])}{prompt}{OIL_SUFFIX}"
 
 def generate_image_gemini(prompt):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent"
     sess = _gemini_session()
-
     for attempt in range(1, 5):
         try:
             r = sess.post(url, json={"contents": [{"parts": [{"text": _final_prompt(prompt)}]}]},
@@ -253,13 +371,11 @@ def generate_image_gemini(prompt):
                 time.sleep(30)
                 continue
             if r.status_code == 404:
-                print(f"    ⚠️ Модели {GEMINI_IMAGE_MODEL} нет для картинок")
                 return None
             if r.status_code != 200:
                 print(f"    ⚠️ Gemini-image HTTP {r.status_code}: {r.text[:200]}")
                 time.sleep(3 * attempt)
                 continue
-
             for cand in r.json().get("candidates", []):
                 for part in cand.get("content", {}).get("parts", []):
                     inline = part.get("inlineData") or part.get("inline_data")
@@ -268,14 +384,11 @@ def generate_image_gemini(prompt):
                         img.save("temp_post.jpg", format="JPEG", quality=92, optimize=False, progressive=False)
                         print(f"✅ Gemini-картинка ({os.path.getsize('temp_post.jpg')} байт)")
                         return "temp_post.jpg"
-
-            print("    ⚠️ В ответе Gemini нет картинки")
             time.sleep(3 * attempt)
         except Exception as e:
-            print(f"    ⚠️ Ошибка Gemini-image: {e}")
+            print(f"    ⚠️ Gemini-image: {e}")
             time.sleep(3 * attempt)
     return None
-
 
 def generate_image_cloudflare(prompt):
     url = (f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
@@ -283,16 +396,14 @@ def generate_image_cloudflare(prompt):
     sess = requests.Session()
     sess.headers.update({"Authorization": f"Bearer {CF_API_TOKEN}"})
     sess.proxies = {}
-
     for attempt in range(1, 4):
-        print(f"[-] Cloudflare-запасной (попытка {attempt}/3)...")
+        print(f"[-] Cloudflare-запасной ({attempt}/3)...")
         try:
             r = sess.post(url, json={"prompt": _final_prompt(prompt)}, timeout=(10, 180))
             if r.status_code != 200:
                 print(f"⚠️ Cloudflare HTTP {r.status_code}: {r.text[:150]}")
                 time.sleep(2 * attempt)
                 continue
-
             ct = r.headers.get("Content-Type", "")
             img_bytes = None
             if "json" in ct:
@@ -302,33 +413,29 @@ def generate_image_cloudflare(prompt):
                     img_bytes = base64.b64decode(b64)
             elif "image" in ct:
                 img_bytes = r.content
-
             if not img_bytes:
                 time.sleep(2 * attempt)
                 continue
-
             img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
             img.save("temp_post.jpg", format="JPEG", quality=92, optimize=False, progressive=False)
             print(f"✅ Cloudflare-картинка ({os.path.getsize('temp_post.jpg')} байт)")
             return "temp_post.jpg"
-
         except Exception as e:
-            print(f"⚠️ Ошибка Cloudflare: {e}")
+            print(f"⚠️ Cloudflare: {e}")
             time.sleep(3 * attempt)
     return None
-
 
 def make_image(prompt):
     if IMAGE_ENGINE == "gemini":
         img = generate_image_gemini(prompt)
         if img:
             return img
-        print("    ⚠️ Gemini не смог, аварийно дорисовываю Cloudflare...")
+        print("    ⚠️ Gemini не смог, аварийно Cloudflare...")
     return generate_image_cloudflare(prompt)
 
 
 # =====================================================
-# 5. НАЛОЖЕНИЕ ЗАГОЛОВКА
+# 5. ЗАГОЛОВОК НА КАРТИНКУ
 # =====================================================
 def add_text_to_image(image_path, headline):
     if not headline or not os.path.exists(image_path):
@@ -336,14 +443,10 @@ def add_text_to_image(image_path, headline):
     try:
         img = Image.open(image_path).convert("RGBA")
         w, h = img.size
-
         font = None
-        for path in [
-            "C:\\Windows\\Fonts\\arialbd.ttf",
-            "C:\\Windows\\Fonts\\arial.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        ]:
+        for path in ["C:\\Windows\\Fonts\\arialbd.ttf", "C:\\Windows\\Fonts\\arial.ttf",
+                     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]:
             try:
                 font = ImageFont.truetype(path, 48)
                 break
@@ -351,27 +454,23 @@ def add_text_to_image(image_path, headline):
                 continue
         if font is None:
             font = ImageFont.load_default()
-
         lines = textwrap.wrap(headline, width=22) or [headline]
         lh, pad = 58, 28
         box = len(lines) * lh + pad * 2
-
         overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         ImageDraw.Draw(overlay).rectangle([(0, h - box), (w, h)], fill=(0, 0, 0, 170))
         img = Image.alpha_composite(img, overlay)
-
         d = ImageDraw.Draw(img)
         y = h - box + pad
         for ln in lines:
             bb = d.textbbox((0, 0), ln, font=font)
             d.text(((w - (bb[2] - bb[0])) / 2, y), ln, font=font, fill="white")
             y += lh
-
         img.convert("RGB").save(image_path, format="JPEG", quality=95)
-        print(f"✅ Заголовок '{headline}' наложен на картинку")
+        print(f"✅ Заголовок '{headline}' наложен")
         return image_path
     except Exception as e:
-        print(f"⚠️ Ошибка наложения текста: {e}")
+        print(f"⚠️ Наложение текста: {e}")
         return image_path
 
 
@@ -381,7 +480,6 @@ def add_text_to_image(image_path, headline):
 def vk_request(method, token, **params):
     params.update({"access_token": token, "v": VK_API_VERSION})
     return requests.post(f"https://api.vk.com/method/{method}", data=params, timeout=60).json()
-
 
 def vk_upload_photo(image_path, gid):
     last = None
@@ -408,32 +506,27 @@ def vk_upload_photo(image_path, gid):
                 raise RuntimeError(f"saveWallPhoto: {save['error']}")
             ph = save["response"][0]
             if ph["owner_id"] > 0:
-                print(f"    ⚠️ фото на ЛИЧНОЙ стене (owner={ph['owner_id']}). "
-                      f"Добавьте владельца user-токена в руководители сообщества!")
-            print(f"    [debug] upload ok на попытке {t}")
+                print(f"    ⚠️ фото на личной стене (owner={ph['owner_id']}) — добавьте владельца токена в руководители!")
             return f"photo{ph['owner_id']}_{ph['id']}"
         except Exception as e:
             last = e
-            print(f"    ⚠️ Попытка загрузки {t}/3: {e}")
+            print(f"    ⚠️ загрузка {t}/3: {e}")
             time.sleep(2 * t)
-    raise RuntimeError(f"Не удалось загрузить фото за 3 попытки. Последняя ошибка: {last}")
-
+    raise RuntimeError(f"фото не загружено: {last}")
 
 def post_to_vk(text, image_path=None):
-    print("\n[-] Публикуем в ВКонтакте...")
+    print("\n[-] ВК...")
     if not VK_GROUP_TOKEN or not VK_GROUP_ID:
-        print("⚠️ Пропускаю ВК.")
+        print("⚠️ пропуск ВК")
         return
     gid = str(VK_GROUP_ID).lstrip("-")
     att = None
     if image_path and os.path.exists(image_path):
-        print("    [1/2] Загружаю фото...")
         try:
             att = vk_upload_photo(image_path, gid)
-            print(f"    ✅ Фото загружено: {att}")
+            print(f"    ✅ фото: {att}")
         except Exception as e:
-            print(f"    ⚠️ Не удалось загрузить фото: {e}")
-    print("    [2/2] Публикую пост...")
+            print(f"    ⚠️ фото не загружено: {e}")
     params = {"owner_id": -int(gid), "message": text, "from_group": 1}
     if att:
         params["attachments"] = att
@@ -441,16 +534,16 @@ def post_to_vk(text, image_path=None):
     if "error" in post:
         print(f"    ❌ wall.post: {post['error']}")
     else:
-        print(f"    ✅ ВК опубликован. ID: {post['response']['post_id']}")
+        print(f"    ✅ ВК ID: {post['response']['post_id']}")
 
 
 # =====================================================
-# 7. TELEGRAM (retry на 429)
+# 7. TELEGRAM (retry 429)
 # =====================================================
 def post_to_telegram(text, image_path=None):
     if not TG_TOKEN or not TG_CHANNEL:
         return
-    print("\n[-] Публикуем в Telegram...")
+    print("\n[-] Telegram...")
     for attempt in range(1, 6):
         try:
             if image_path and os.path.exists(image_path):
@@ -464,28 +557,22 @@ def post_to_telegram(text, image_path=None):
             if r.status_code == 429:
                 ra = r.json().get("parameters", {}).get("retry_after", 30)
                 wait = ra + 10 + attempt * 5
-                print(f"    ⚠️ Telegram 429: жду {wait}с ({attempt}/5)...")
+                print(f"    ⚠️ ТГ 429, жду {wait}с ({attempt}/5)...")
                 time.sleep(wait)
                 continue
             if r.status_code == 200:
-                print("✅ Telegram: опубликовано")
+                print("✅ Telegram опубликовано")
                 return
-            if r.status_code == 403:
-                print(f"❌ ТГ 403: бот не админ канала. {r.text[:200]}")
-                return
-            if r.status_code == 400:
-                print(f"❌ ТГ 400: неверный chat_id/caption. {r.text[:200]}")
-                return
-            print(f"❌ ТГ HTTP {r.status_code}: {r.text[:200]}")
+            print(f"❌ ТГ {r.status_code}: {r.text[:200]}")
             return
         except Exception as e:
-            print(f"⚠️ Ошибка ТГ (попытка {attempt}): {e}")
+            print(f"⚠️ ТГ ({attempt}): {e}")
             time.sleep(10 * attempt)
-    print("❌ Telegram: не удалось после 5 попыток")
+    print("❌ ТГ: не удалось после 5 попыток")
 
 
 # =====================================================
-# 8. ОДИН ПРОГОН + ТОЧКА ВХОДА
+# 8. ПРОГОН
 # =====================================================
 def run_once():
     try:
@@ -498,19 +585,17 @@ def run_once():
             post_to_telegram(text, image_path)
             if image_path and os.path.exists(image_path):
                 os.remove(image_path)
-                print("🗑️ Временный файл удалён")
+                print("🗑️ временный файл удалён")
     except Exception as e:
-        print(f"💥 Критическая ошибка: {e}")
+        print(f"💥 {e}")
         import traceback; traceback.print_exc()
-
 
 if __name__ == "__main__":
     if os.getenv("RUN_ONCE") == "1":
-        print("🚀 Режим одного прогона (GitHub Actions)")
+        print(f"🚀 GitHub Actions, ниша={NICHE}")
         run_once()
     else:
-        print("🚀 Локальный режим (цикл)")
+        print(f"🚀 локальный цикл, ниша={NICHE}")
         while True:
             run_once()
-            print("\n💤 Ждём 4 ч...\n")
             time.sleep(14400)
