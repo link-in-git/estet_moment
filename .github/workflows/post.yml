@@ -4,15 +4,14 @@ on:
   schedule:
     - cron: "30 */4 * * *"
   workflow_dispatch:
-
 permissions:
-  contents: write  # ← ЭТО КРИТИЧЕСКИ ВАЖНО для git push
-
+  contents: write
 jobs:
   post:
     runs-on: ubuntu-latest
     env:
       RUN_ONCE: "1"
+      NICHE: "aesthetics"
       USED_TOPICS_FILE: "used_topics.json"
       TG_TOKEN: ${{ secrets.TG_TOKEN }}
       TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
@@ -23,26 +22,19 @@ jobs:
       CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_PROXY: ""
-      GEMINI_IMAGE_MODEL: "gemini-2.5-flash-image"
       IMAGE_ENGINE: "gemini"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Install fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-dejavu fonts-liberation
-      - name: Install deps
-        run: pip install requests pillow
-      - name: Run bot
-        run: python bot.py
+        with: { python-version: "3.11" }
+      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu fonts-liberation
+      - run: pip install requests pillow
+      - run: python bot.py
       - name: Save history
         run: |
           git config --global user.email "bot@local"
           git config --global user.name "bot"
           git add used_topics.json || true
-          git diff --quiet && git diff --staged --quiet || (git commit -m "update history" && git push)
+          git diff --quiet && git diff --staged --quiet || (git commit -m "history" && git push)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
