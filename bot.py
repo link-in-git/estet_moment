@@ -14,12 +14,12 @@ NICHE = os.getenv("NICHE", "insight")   # insight | archive | aesthetics
 
 TG_TOKEN = os.getenv("TG_TOKEN", "")
 TG_CHANNEL = os.getenv("TG_CHANNEL", "")
-TG_CHANNEL_URL = os.getenv("TG_CHANNEL_URL", "")  # @channel или t.me/channel
+TG_CHANNEL_URL = os.getenv("TG_CHANNEL_URL", "")  # t.me/channel или @channel
 
 VK_TOKEN = os.getenv("VK_TOKEN", "")
 VK_GROUP_TOKEN = os.getenv("VK_GROUP_TOKEN", "")
 VK_GROUP_ID = os.getenv("VK_GROUP_ID", "")
-VK_GROUP_URL = os.getenv("VK_GROUP_URL", "")  # vk.com/group
+VK_GROUP_URL = os.getenv("VK_GROUP_URL", "")      # vk.com/group
 VK_API_VERSION = "5.199"
 
 CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "")
@@ -191,12 +191,14 @@ OIL_SUFFIX = (
     "no artifacts, no deformed anatomy, no text, no letters, no watermark"
 )
 
+
 # =====================================================
 # 0. ОЧИСТКА ТЕКСТА
 # =====================================================
 def _clean(s):
     s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
     return "\n".join(ln.strip() for ln in s.split("\n")).strip()
+
 
 # =====================================================
 # 1. ИСТОРИЯ + ЗАЩИТА ОТ ПОВТОРОВ
@@ -250,6 +252,7 @@ def too_similar(theme, headline):
         if nt and ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.34:
             return True
     return False
+
 
 # =====================================================
 # 2. GEMINI (текст)
@@ -309,6 +312,7 @@ def ask_llm(prompt):
             break
     raise RuntimeError("Ни одна модель Gemini не ответила")
 
+
 # =====================================================
 # 3. ГЕНЕРАЦИЯ ПОСТА
 # =====================================================
@@ -340,6 +344,7 @@ def generate_post():
             print(f"❌ Ошибка ИИ (попытка {attempt}): {e}")
             time.sleep(3 * attempt)
     return "", "", ""
+
 
 # =====================================================
 # 4. КАРТИНКИ
@@ -421,6 +426,7 @@ def make_image(prompt):
         print("    ⚠️ Gemini не смог, аварийно Cloudflare...")
     return generate_image_cloudflare(prompt)
 
+
 # =====================================================
 # 5. ЗАГОЛОВОК НА КАРТИНКУ
 # =====================================================
@@ -460,8 +466,9 @@ def add_text_to_image(image_path, headline):
         print(f"⚠️ Наложение текста: {e}")
         return image_path
 
+
 # =====================================================
-# 6. ВК (только С фото + кросс-промо)
+# 6. ВК (только С фото + кросс-промо, ссылка с новой строки)
 # =====================================================
 def vk_request(method, token, **params):
     params.update({"access_token": token, "v": VK_API_VERSION})
@@ -521,9 +528,9 @@ def post_to_vk(text, image_path=None):
         print(f"    🚫 Фото не загружено: {e} — ВК НЕ публикуем")
         return
 
-    # Кросс-промо: добавляем ссылку на ТГ
+    # Кросс-промо: подпись + ссылка с НОВОЙ строки
     if TG_CHANNEL_URL:
-        text = f"{text}\n\nПодписывайтесь также в Telegram: {TG_CHANNEL_URL}"
+        text = f"{text}\n\nПодписывайтесь также в Telegram:\n{TG_CHANNEL_URL}"
 
     print("    [2/2] Публикую пост...")
     params = {"owner_id": owner_id, "message": text, "from_group": 1, "attachments": att}
@@ -533,8 +540,9 @@ def post_to_vk(text, image_path=None):
     else:
         print(f"    ✅ ВК опубликован. ID: {post['response']['post_id']}")
 
+
 # =====================================================
-# 7. TELEGRAM (только С фото + кросс-промо)
+# 7. TELEGRAM (только С фото + кросс-промо, ссылка с новой строки)
 # =====================================================
 def post_to_telegram(text, image_path=None):
     if not TG_TOKEN or not TG_CHANNEL:
@@ -544,15 +552,17 @@ def post_to_telegram(text, image_path=None):
         print("🚫 Нет фото — Telegram НЕ публикуем")
         return
 
-    # Кросс-промо: добавляем ссылку на ВК
-    if VK_GROUP_URL:
-        text = f"{text}\n\nПодписывайтесь также в ВК: {VK_GROUP_URL}"
+    # Кросс-промо: подпись + ссылка с НОВОЙ строки
+    link = f"\n\nПодписывайтесь также в ВК:\n{VK_GROUP_URL}" if VK_GROUP_URL else ""
+    limit = 1024
+    body = text[: limit - len(link)] if link else text[:limit]
+    caption = body + link
 
     for attempt in range(1, 6):
         try:
             with open(image_path, "rb") as ph:
                 r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
-                                  data={"chat_id": TG_CHANNEL, "caption": text[:1024]},
+                                  data={"chat_id": TG_CHANNEL, "caption": caption},
                                   files={"photo": ("image.jpg", ph, "image/jpeg")}, timeout=60)
             if r.status_code == 429:
                 ra = r.json().get("parameters", {}).get("retry_after", 30)
@@ -569,6 +579,7 @@ def post_to_telegram(text, image_path=None):
             print(f"⚠️ ТГ ({attempt}): {e}")
             time.sleep(10 * attempt)
     print("❌ ТГ: не удалось после 5 попыток")
+
 
 # =====================================================
 # 8. ПРОГОН (НЕТ ФОТО = НЕТ ПОСТА)
