@@ -12,7 +12,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 # ================= НАСТРОЙКИ =================
 # Для репо «Квази-Факт»: "quasifact". Для репо «Эстетика момента»: "aesthetics".
-# Либо оставьте как есть и задавайте NICHE в env workflow.
 NICHE = os.getenv("NICHE", "aesthetics")
 
 TG_TOKEN = os.getenv("TG_TOKEN", "")
@@ -33,7 +32,8 @@ IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-GARBLE_RE = re.compile(r"[̀-ͯᴀ-퟿​-‏﻿­⁠]")
+# ИСПРАВЛЕНО: используем escape-последовательности для невидимых символов
+GARBLE_RE = re.compile(r"[\u0300-\u036f\u1d00-\ud7ff\u200b-\u200f\ufeff\u00ad\u2060]")
 
 COMMON_RULES = """
 
@@ -310,37 +310,73 @@ PROOFREAD_PROMPT = """
 # =====================================================
 # 0. ОЧИСТКА + САНИТАР + ФОРМАТИРОВАНИЕ
 # =====================================================
-HYP = r"[-‐‑‒﹘﹣－]"
-NL = r"(?:\r\n|\n| | ||)+"
+LINE_SEPS = ("\u2028", "\u2029", "\u000b", "\u000c")
+HYPHEN_VARIANTS = ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015",
+                   "\ufe58", "\ufe63", "\uff0d", "\u00ad")
 
 def _clean(s):
     s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
-    s = s.replace(" ", "\n").replace(" ", "\n").replace("\r\n", "\n").replace("\r", "\n")
-    for h in ("‐", "‑", "‒", "﹘", "﹣", "－", "­"):
-        s = s.replace(h, "-")
+    for ls in LINE_SEPS:
+        if ls:
+            s = s.replace(ls, "\n")
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    for h in HYPHEN_VARIANTS:
+        if h:
+            s = s.replace(h, "-")
     s = unicodedata.normalize("NFKC", s)
     s = "".join(ch for ch in s
                 if unicodedata.category(ch) not in ("Mn", "Cf", "Co")
                 and not (0x1D00 <= ord(ch) <= 0x1D7F))
     return "\n".join(ln.strip() for ln in s.split("\n")).strip()
 
+
 def format_post(text):
+    for ls in LINE_SEPS:
+        if ls:
+            text = text.replace(ls, "\n")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    for h in HYPHEN_VARIANTS:
+        if h:
+            text = text.replace(h, "-")
     text = re.sub(r"\s*(🔓|🔒)\s*", r"\n\1 ", text)
-    # сшиваем дефисные разрывы (ASCII и юникодные дефисы) через ЛЮБЫЕ переносы, включая пустые строки
-    text = re.sub(r"([а-яёa-z])" + HYP + r"\s*" + NL + r"\s*([а-яёa-z])", r"\1-\2", text, flags=re.I)
-    text = re.sub(r"([а-яёa-z])\s*" + NL + r"\s*" + HYP + r"([а-яёa-z])", r"\1-\2", text, flags=re.I)
+
+    # сшиваем реальные дефисные разрывы через любые переносы
+    text = re.sub(r"([а-яёa-z,;:])-\s*\n+\s*([а-яёa-z])", r"\1-\2", text, flags=re.I)
+    text = re.sub(r"([а-яёa-z,;:])\s*\n+\s*-([а-яёa-z])", r"\1-\2", text, flags=re.I)
+
     paras = re.split(r"\n\s*\n", text)
     merged = [re.sub(r"\s*\n\s*", " ", p).strip() for p in paras]
-    text = "\n\n".join(p for p in merged if p)
-    text = re.sub(r"(?<!\n)([\U0001F300-\U0001FAFF☀-])", r"\n\1", text)
+    merged = [p for p in merged if p]
+
+    out = []
+    for p in merged:
+        if out and (p.startswith("-")
+                    or (p[:1].islower() and not out[-1].endswith((".", "!", "?", "…", ":")))):
+            out[-1] = (out[-1] + p) if p.startswith("-") else (out[-1] + " " + p)
+        else:
+            out.append(p)
+    text = "\n\n".join(out)
+
+    # ВАЖНО: делаем неразрывные дефисы ДО эмодзи-шага
+    text = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "\u2011", text, flags=re.I)
+
+    # эмодзи-якоря (ИСПРАВЛЕНО: убран ошибочный дефис из класса)
+    text = re.sub(r"(?<!\n)([\U0001F300-\U0001FAFF\u2600])", r"\n\1", text)
+
     lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
     blocks = []
     for ln in lines:
-        if blocks and blocks[-1].startswith("📌"):
-            blocks[-1] = blocks[-1] + "\n" + ln
+        if blocks and (blocks[-1].startswith("📌") or ln.startswith("-")):
+            sep = "" if ln.startswith("-") else "\n"
+            blocks[-1] = blocks[-1] + sep + ln
         else:
             blocks.append(ln)
-    return "\n\n".join(blocks)
+    text = "\n\n".join(blocks)
+
+    # финальная страховка: если дефис всё-таки оторвался
+    text = re.sub(r"([а-яёa-z,;:])\s*\n+\s*-(?=[а-яёa-z])", "\\1\u2011", text, flags=re.I)
+
+    return text
 
 
 # =====================================================
@@ -350,7 +386,8 @@ def _stem_tokens(s):
     return {w[:6] for w in re.findall(r"[а-яё]{4,}", (s or "").lower())}
 
 def _fp_of(theme, headline, text=""):
-    return sorted(_stem_tokens(f"{theme} {headline} {text[:400]}"))
+    # Не включаем текст в отпечаток (иначе ложные срабатывания на общих словах)
+    return sorted(_stem_tokens(f"{theme} {headline}"))
 
 def load_history():
     if os.path.exists(USED_TOPICS_FILE):
@@ -408,10 +445,12 @@ def too_similar(theme, headline):
     if not nt:
         return False
     for d in HISTORY:
-        if _contain(nt, set(d.get("fp") or [])) >= 0.6:
+        ot = set(d.get("fp") or [])
+        # Порог поднят до 0.8, чтобы избежать ложных срабатываний
+        if ot and _contain(nt, ot) >= 0.8:
             return True
         oh = _stem_tokens(d.get("headline", ""))
-        if nh and oh and _contain(nh, oh) >= 0.5:
+        if nh and oh and _contain(nh, oh) >= 0.8:
             return True
         ot2 = _stem_tokens(d.get("theme", ""))
         if ot2 and nt_theme:
@@ -453,31 +492,41 @@ def _gemini_call(model, prompt, sess):
 def _ask_once(prompt):
     sess = _gemini_session()
     for model in GEMINI_MODELS:
-        for attempt in range(1, 3):
-            try:
-                r = _gemini_call(model, prompt, sess)
-            except requests.exceptions.Timeout:
-                print(f"    ⚠️ {model}: таймаут, след. модель...")
-                break
-            if r.status_code == 404:
-                print(f"    ⚠️ {model}: нет модели, пропускаю...")
-                break
-            if r.status_code in (429, 503):
-                print(f"    ⚠️ {model}: {r.status_code}, жду 25с...")
-                time.sleep(25)
-                continue
-            if r.status_code != 200:
-                print(f"    ❌ {model} HTTP {r.status_code}: {r.text[:200]}")
-                break
-            data = r.json()
-            cands = data.get("candidates") or []
-            if not cands:
-                break
-            parts = cands[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
-            if text:
-                return text
-            break
+        try:
+            r = _gemini_call(model, prompt, sess)
+        except requests.exceptions.Timeout:
+            print(f"    ⚠️ {model}: таймаут, след. модель...")
+            continue
+            
+        if r.status_code == 404:
+            print(f"    ⚠️ {model}: нет модели, пропускаю...")
+            continue
+            
+        # Сразу идем к следующей модели, не тратя время на sleep при 429
+        if r.status_code == 429:
+            print(f"    ⚠️ {model}: 429 (превышен лимит), пробую следующую...")
+            continue
+            
+        if r.status_code == 503:
+            print(f"    ⚠️ {model}: 503 (перегрузка), жду 10с...")
+            time.sleep(10)
+            continue
+            
+        if r.status_code != 200:
+            print(f"    ❌ {model} HTTP {r.status_code}: {r.text[:200]}")
+            continue
+            
+        data = r.json()
+        cands = data.get("candidates") or []
+        if not cands:
+            print(f"    ⚠️ {model}: пустой ответ")
+            continue
+            
+        parts = cands[0].get("content", {}).get("parts", [])
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+        if text:
+            return text
+            
     return ""
 
 def ask_llm(prompt):
@@ -508,9 +557,12 @@ def generate_post():
         try:
             response = ask_llm(PROMPTS[NICHE] + COMMON_RULES + variety_block())
             raw_text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"], clean=False)
-            if GARBLE_RE.search(raw_text):
-                print(f"    ⚠️ Попытка {attempt}: искажённые символы, перегенерирую...")
+            
+            # Не отбрасываем текст из-за 1-2 невидимых символов, _clean() их вырежет
+            if len(GARBLE_RE.findall(raw_text)) > 10:
+                print(f"    ⚠️ Попытка {attempt}: сильное искажение символов, перегенерирую...")
                 continue
+                
             theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
             text = _clean(raw_text)
@@ -518,12 +570,15 @@ def generate_post():
             if not theme or not text or not img_prompt:
                 print(f"    ⚠️ Попытка {attempt}: неполный ответ. Сырой: {response[:300]!r}")
                 continue
+                
             headline = proofread_headline(headline)
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
             subj = subject_of(theme, headline)
+            
             if norm in USED_SET or too_similar(theme, headline) or (subj and subj in USED_SUBJECTS):
                 print(f"    ⚠️ Попытка {attempt}: тема/subject уже были, повторяю...")
                 continue
+                
             fp = _fp_of(theme, headline, text)
             HISTORY.append({"theme": norm, "headline": headline, "subject": subj, "fp": fp})
             USED_SET.add(norm)
