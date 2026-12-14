@@ -560,19 +560,26 @@ def generate_post():
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
             text = _clean(raw_text)
             img_prompt = _extract(response, "ПРОМПТ:", [])
-            if not theme or not text or not img_prompt:
-                print(f"    ⚠️ Попытка {attempt}: неполный ответ. Сырой: {response[:300]!r}")
+            
+            # Если ИИ забыл написать ПРОМПТ, создаем его на основе темы
+            if not img_prompt and theme:
+                print(f"    ⚠️ Попытка {attempt}: ИИ забыл ПРОМПТ, использую fallback...")
+                img_prompt = f"{theme}, {headline}"
+
+            if not theme or not text:
+                print(f"    ⚠️ Попытка {attempt}: неполный ответ (нет темы или текста). Сырой: {response[:300]!r}")
                 continue
                 
             headline = proofread_headline(headline)
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
-            subj = subject_of(theme, headline)
             
-            if norm in USED_SET or too_similar(theme, headline) or (subj and subj in USED_SUBJECTS):
-                print(f"    ⚠️ Попытка {attempt}: тема/subject уже были, повторяю...")
+            # Убрана проверка по subj, чтобы не блокировать новые посты на исчерпанном словаре
+            if norm in USED_SET or too_similar(theme, headline):
+                print(f"    ⚠️ Попытка {attempt}: тема уже была в истории, повторяю...")
                 continue
                 
             fp = _fp_of(theme, headline, text)
+            subj = subject_of(theme, headline)
             HISTORY.append({"theme": norm, "headline": headline, "subject": subj, "fp": fp})
             USED_SET.add(norm)
             if subj:
