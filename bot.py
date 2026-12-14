@@ -11,7 +11,6 @@ import unicodedata
 from PIL import Image, ImageDraw, ImageFont
 
 # ================= НАСТРОЙКИ =================
-# Для репо «Квази-Факт»: "quasifact". Для репо «Эстетика момента»: "aesthetics".
 NICHE = os.getenv("NICHE", "aesthetics")
 
 TG_TOKEN = os.getenv("TG_TOKEN", "")
@@ -32,11 +31,9 @@ IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-# ИСПРАВЛЕНО: используем escape-последовательности для невидимых символов
 GARBLE_RE = re.compile(r"[\u0300-\u036f\u1d00-\ud7ff\u200b-\u200f\ufeff\u00ad\u2060]")
 
 COMMON_RULES = """
-
 ОБЩИЕ ПРАВИЛА ТЕКСТА (для любой ниши):
 - Чистый русский, обычные слова; БЕЗ спецсимволов, невидимых знаков, надстрочных/подстрочных модификаторов и искажений.
 - Внутри абзаца НЕ делай переносов строк и НЕ разрывай слова (особенно дефисные like когда-нибудь, из-за); абзацы разделяй только пустой строкой.
@@ -386,7 +383,6 @@ def _stem_tokens(s):
     return {w[:6] for w in re.findall(r"[а-яё]{4,}", (s or "").lower())}
 
 def _fp_of(theme, headline, text=""):
-    # Не включаем текст в отпечаток (иначе ложные срабатывания на общих словах)
     return sorted(_stem_tokens(f"{theme} {headline}"))
 
 def load_history():
@@ -446,7 +442,6 @@ def too_similar(theme, headline):
         return False
     for d in HISTORY:
         ot = set(d.get("fp") or [])
-        # Порог поднят до 0.8, чтобы избежать ложных срабатываний
         if ot and _contain(nt, ot) >= 0.8:
             return True
         oh = _stem_tokens(d.get("headline", ""))
@@ -502,7 +497,6 @@ def _ask_once(prompt):
             print(f"    ⚠️ {model}: нет модели, пропускаю...")
             continue
             
-        # Сразу идем к следующей модели, не тратя время на sleep при 429
         if r.status_code == 429:
             print(f"    ⚠️ {model}: 429 (превышен лимит), пробую следующую...")
             continue
@@ -519,7 +513,7 @@ def _ask_once(prompt):
         data = r.json()
         cands = data.get("candidates") or []
         if not cands:
-            print(f"    ⚠️ {model}: пустой ответ")
+            print(f"    ⚠️ {model}: пустой ответ (возможно, блокировка)")
             continue
             
         parts = cands[0].get("content", {}).get("parts", [])
@@ -558,7 +552,6 @@ def generate_post():
             response = ask_llm(PROMPTS[NICHE] + COMMON_RULES + variety_block())
             raw_text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"], clean=False)
             
-            # Не отбрасываем текст из-за 1-2 невидимых символов, _clean() их вырежет
             if len(GARBLE_RE.findall(raw_text)) > 10:
                 print(f"    ⚠️ Попытка {attempt}: сильное искажение символов, перегенерирую...")
                 continue
@@ -590,6 +583,8 @@ def generate_post():
         except Exception as e:
             print(f"❌ Ошибка ИИ (попытка {attempt}): {e}")
             time.sleep(3 * attempt)
+    
+    print("    🚫 Исчерпаны все попытки генерации текста.")
     return "", "", ""
 
 
@@ -611,6 +606,7 @@ def generate_image_gemini(prompt):
                 time.sleep(30)
                 continue
             if r.status_code == 404:
+                print(f"    ❌ Gemini-image: модель {GEMINI_IMAGE_MODEL} не найдена.")
                 return None
             if r.status_code != 200:
                 print(f"    ⚠️ Gemini-image HTTP {r.status_code}: {r.text[:200]}")
@@ -631,6 +627,10 @@ def generate_image_gemini(prompt):
     return None
 
 def generate_image_cloudflare(prompt):
+    if not CF_ACCOUNT_ID or not CF_API_TOKEN:
+        print("    ⚠️ Cloudflare: нет CF_ACCOUNT_ID или CF_API_TOKEN")
+        return None
+        
     url = (f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
            f"/ai/run/@cf/black-forest-labs/flux-1-schnell")
     sess = requests.Session()
@@ -758,11 +758,11 @@ def vk_upload_photo(image_path, gid):
 def post_to_vk(text, image_path=None):
     print("\n[-] ВК...")
     if not VK_GROUP_TOKEN or not VK_GROUP_ID:
-        print("⚠️ пропуск ВК")
-        return
+        print("⚠️ Пропуск ВК: не заданы VK_GROUP_TOKEN или VK_GROUP_ID")
+        return False
     if not image_path or not os.path.exists(image_path):
         print("🚫 Нет фото — ВК НЕ публикуем")
-        return
+        return False
     gid = str(VK_GROUP_ID).lstrip("-")
     owner_id = -int(gid)
     print("    [1/2] Загружаю фото...")
@@ -771,7 +771,7 @@ def post_to_vk(text, image_path=None):
         print(f"    ✅ Фото: {att}")
     except Exception as e:
         print(f"    🚫 Фото не загружено: {e} — ВК НЕ публикуем")
-        return
+        return False
     if TG_CHANNEL_URL:
         text = f"{text}\n\n🔵 Посты каждый день и в Telegram:\n{TG_CHANNEL_URL}"
     print("    [2/2] Публикую пост...")
@@ -779,8 +779,9 @@ def post_to_vk(text, image_path=None):
     post = vk_request("wall.post", VK_GROUP_TOKEN, **params)
     if "error" in post:
         print(f"    ❌ wall.post: {post['error']}")
-    else:
-        print(f"    ✅ ВК опубликован. ID: {post['response']['post_id']}")
+        return False
+    print(f"    ✅ ВК опубликован. ID: {post['response']['post_id']}")
+    return True
 
 
 # =====================================================
@@ -803,11 +804,12 @@ def _tg_request(method, data=None, files=None):
 
 def post_to_telegram(text, image_path=None):
     if not TG_TOKEN or not TG_CHANNEL:
-        return
+        print("⚠️ Пропуск Telegram: не заданы TG_TOKEN или TG_CHANNEL")
+        return False
     print("\n[-] Telegram...")
     if not image_path or not os.path.exists(image_path):
         print("🚫 Нет фото — Telegram НЕ публикуем")
-        return
+        return False
     link = f"\n\n🔵 Посты каждый день и в ВК:\n{VK_GROUP_URL}" if VK_GROUP_URL else ""
     full = text + link
     if len(full) <= 1024:
@@ -826,8 +828,10 @@ def post_to_telegram(text, image_path=None):
                 print("✅ Telegram: полный текст")
             else:
                 print(f"❌ ТГ текст: {r2.text[:200] if r2 is not None else 'нет ответа'}")
+        return True
     else:
         print(f"❌ ТГ: {r.text[:200] if r is not None else 'нет ответа'}")
+        return False
 
 
 # =====================================================
@@ -837,22 +841,34 @@ def run_once():
     try:
         headline, text, img_prompt = generate_post()
         text = format_post(_clean(text))
+        
         if not text or not img_prompt:
-            print("⚠️ Нет текста/промпта — пропускаю прогон")
+            print("🚫 ИТОГ: Пост не создан (нет текста или промпта от ИИ).")
             return
+            
         image_path = make_image(img_prompt)
         if not image_path:
-            print("🚫 Фото не получено — пост НЕ публикуется (правило: нет фото = нет поста)")
+            print("🚫 ИТОГ: Фото не получено (правило: нет фото = нет поста).")
             return
+            
         if headline:
             image_path = add_text_to_image(image_path, headline)
-        post_to_vk(text, image_path)
-        post_to_telegram(text, image_path)
+            
+        print("\n=== ПУБЛИКАЦИЯ ===")
+        ok_vk = post_to_vk(text, image_path)
+        ok_tg = post_to_telegram(text, image_path)
+        
         if image_path and os.path.exists(image_path):
             os.remove(image_path)
             print("🗑️ временный файл удалён")
+            
+        if ok_vk or ok_tg:
+            print(f"✅ ИТОГ: пост опубликован (ВК={ok_vk}, ТГ={ok_tg})")
+        else:
+            print("🚫 ИТОГ: пост НЕ опубликован (обе площадки вернули ошибку или пропущены).")
+            
     except Exception as e:
-        print(f"💥 {e}")
+        print(f"💥 КРИТИЧЕСКАЯ ОШИБКА: {e}")
         import traceback; traceback.print_exc()
 
 if __name__ == "__main__":
