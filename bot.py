@@ -2,14 +2,14 @@ import requests
 import time
 import random
 import os
+import sys
 import base64
 import io
 import json
 import re
-import textwrap
 import unicodedata
 from difflib import SequenceMatcher
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 # ================= НАСТРОЙКИ (ТОЛЬКО VK + ИИ, КАНАЛ «ЭСТЕТИКА МОМЕНТА») =================
 VK_TOKEN = os.getenv("VK_TOKEN", "")
@@ -35,17 +35,17 @@ IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-GARBLE_RE = re.compile(r"[\u0300-\u036f\u1d00-\ud7ff\u200b-\u200f\ufeff\u00ad\u2060]")
-LINE_SEPS = ("\u2028", "\u2029", "\u000b", "\u000c")
+GARBLE_RE = re.compile(r"[̀-ͯᴀ-퟿​-‏﻿­⁠]")
+LINE_SEPS = (" ", " ", "", "")
 HYPHEN_VARIANTS = (
-    "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015",
-    "\ufe58", "\ufe63", "\uff0d", "\u00ad"
+    "‐", "‑", "‒", "–", "—", "―",
+    "﹘", "﹣", "－", "­"
 )
 
 EMOJI_CHARS = (
     r"\U0001F000-\U0001FAFF"
-    r"\u2600-\u27BF"
-    r"\u2B00-\u2BFF"
+    r"☀-➿"
+    r"⬀-"
 )
 
 AESTHETICS_SPARKS = [
@@ -64,7 +64,7 @@ PROMPT = """
 ШАГ 2: ПОСТ.
 1. Очень короткий текст (1-3 предложения, до 180 симв): ностальгия/уют/меланхолия. ОДИН сенсорный деталь.
 2. Финал: простой вопрос (отдельная строка).
-3. ЗАГОЛОВОК до 30 символов.
+3. ЗАГОЛОВОК до 30 символов (служебный, для истории; на картинку НЕ наносится).
 4. ПРОМПТ на АНГЛИЙСКОМ: начни с 'Traditional oil painting on canvas, visible brushstrokes, palette knife texture, impasto,' затем КРАТКО (до 25 слов) сцену. Мазок и фактура масла. Цвета любые. НЕ smooth/flat/vector/airbrush/photo/3d, без текста.
 Формат строго (без вступлений, без markdown, без звёздочек и решёток):
 ТЕМА: [5-10 слов]
@@ -96,13 +96,13 @@ OIL_SUFFIX = (
 def _fix_tofu_emoji(s):
     repl = {
         "🪞": "🖼️", "🪟": "🖼️", "🫀": "❤️", "🫁": "💨",
-        "🫂": "🤗", "🫧": "💭", "🫠": "😅", "🫣": "🙈",
-        "🫤": "😕", "🫥": "😶", "🫨": "😵",
+        "🫂": "", "🫧": "💭", "🫠": "😅", "🫣": "🙈",
+        "🫤": "😕", "🫥": "", "🫨": "😵",
     }
     for k, v in repl.items():
         s = s.replace(k, v)
     s = re.sub(r"[\U0001FA70-\U0001FAFF]", "", s or "")
-    return s.replace("\ufe0f", "")
+    return s.replace("️", "")
 
 
 def _clean(s):
@@ -164,7 +164,7 @@ def format_post(text):
     text = "\n\n".join(blocks)
 
     # Внутрисловные дефисы -> неразрывный U+2011 (ВК не рвёт слова)
-    text = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "\u2011", text, flags=re.I)
+    text = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "‑", text, flags=re.I)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text
 
@@ -177,7 +177,7 @@ def final_text(t):
     t = t.replace("\r\n", "\n").replace("\r", "\n")
     t = re.sub(r"([а-яёa-z,;:])\s*\n+\s*-\s*([а-яёa-z])", r"\1-\2", t, flags=re.I)
     t = re.sub(r"([а-яёa-z,;:])-\s*\n+\s*([а-яёa-z])", r"\1-\2", t, flags=re.I)
-    t = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "\u2011", t, flags=re.I)
+    t = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "‑", t, flags=re.I)
     return t
 
 
@@ -500,7 +500,7 @@ def generate_post():
             HISTORY.append({"theme": norm, "headline": headline, "fp": fp})
             USED_SET.add(norm)
             save_history(HISTORY)
-            print(f"✅ Пост готов! Тема: «{theme}» / Заголовок: «{headline}»")
+            print(f"✅ Пост готов! Тема: «{theme}» / Заголовок: «{headline}» (служебный, не на картинке)")
             return headline, text, img_prompt
 
         except Exception as e:
@@ -510,7 +510,7 @@ def generate_post():
 
 
 # =====================================================
-# 4. КАРТИНКИ
+# 4. КАРТИНКИ (БЕЗ НАДПИСЕЙ)
 # =====================================================
 def _final_prompt(prompt):
     return f"{STYLE_PREFIX}{prompt}{OIL_SUFFIX}"
@@ -557,7 +557,7 @@ def generate_image_cloudflare(prompt):
         f"/ai/run/@cf/black-forest-labs/flux-1-schnell"
     )
     sess = requests.Session()
-    sess.headers.update({"Authorization": f"Bearer {CF_API_TOKEN}"})
+    sess.headers.update({"Authorization": "Bearer " + CF_API_TOKEN})
     sess.proxies = {}
     for attempt in range(1, 4):
         print(f"[-] Cloudflare-картинка ({attempt}/3)...")
@@ -599,51 +599,7 @@ def make_image(prompt):
 
 
 # =====================================================
-# 5. ЗАГОЛОВОК НА КАРТИНКУ
-# =====================================================
-def add_text_to_image(image_path, headline):
-    if not headline or not os.path.exists(image_path):
-        return image_path
-    try:
-        img = Image.open(image_path).convert("RGBA")
-        w, h = img.size
-        font = None
-        for path in [
-            "C:\\Windows\\Fonts\\arialbd.ttf",
-            "C:\\Windows\\Fonts\\arial.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        ]:
-            try:
-                font = ImageFont.truetype(path, 48)
-                break
-            except Exception:
-                continue
-        if font is None:
-            font = ImageFont.load_default()
-
-        lines = textwrap.wrap(headline, width=20) or [headline]
-        lh, pad = 58, 28
-        box = len(lines) * lh + pad * 2
-        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        ImageDraw.Draw(overlay).rectangle([(0, h - box), (w, h)], fill=(0, 0, 0, 170))
-        img = Image.alpha_composite(img, overlay)
-        d = ImageDraw.Draw(img)
-        y = h - box + pad
-        for ln in lines:
-            bb = d.textbbox((0, 0), ln, font=font)
-            d.text(((w - (bb[2] - bb[0])) / 2, y), ln, font=font, fill="white")
-            y += lh
-        img.convert("RGB").save(image_path, format="JPEG", quality=95)
-        print(f"✅ Заголовок '{headline}' наложен")
-        return image_path
-    except Exception as e:
-        print(f"⚠️ Наложение текста: {e}")
-        return image_path
-
-
-# =====================================================
-# 6. ВКОНТАКТЕ
+# 5. ВКОНТАКТЕ
 # =====================================================
 def vk_request(method, token, **params):
     params.update({"access_token": token, "v": VK_API_VERSION})
@@ -726,7 +682,7 @@ def post_to_vk(text, image_path=None):
 
 
 # =====================================================
-# 7. ПРОГОН
+# 6. ПРОГОН (картинка БЕЗ надписи)
 # =====================================================
 def run_once():
     try:
@@ -741,9 +697,7 @@ def run_once():
             print("🚫 ИТОГ: поста НЕТ — картинка не получена")
             return False
 
-        if headline:
-            image_path = add_text_to_image(image_path, headline)
-
+        # Надпись на картинку НЕ наносим: публикуем чистое изображение
         ok = post_to_vk(text, image_path)
 
         if image_path and os.path.exists(image_path):
@@ -765,7 +719,7 @@ def run_once():
 if __name__ == "__main__":
     if os.getenv("RUN_ONCE") == "1":
         print("🚀 GitHub Actions: Эстетика момента (VK)")
-        run_once()
+        sys.exit(0 if run_once() else 1)
     else:
         print("🚀 локальный цикл: Эстетика момента (VK)")
         while True:
