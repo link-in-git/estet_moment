@@ -35,18 +35,15 @@ IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-GARBLE_RE = re.compile(r"[̀-ͯᴀ-퟿​-‏﻿­⁠]")
+GARBLE_RE = re.compile(r"[̀-ͯ-퟿​-﻿­⁠]")
 LINE_SEPS = (" ", " ", "", "")
 HYPHEN_VARIANTS = (
     "‐", "‑", "‒", "–", "—", "―",
     "﹘", "﹣", "－", "­"
 )
 
-EMOJI_CHARS = (
-    r"\U0001F000-\U0001FAFF"
-    r"☀-➿"
-    r"⬀-"
-)
+# ВАЖНО: только escape-диапазоны, без литеральных символов и висячих дефисов
+EMOJI_CHARS = r"\U0001F000-\U0001FAFF☀-➿⬀-⯿"
 
 AESTHETICS_SPARKS = [
     "город и улицы", "природа и ландшафт", "интерьеры и комнаты",
@@ -134,11 +131,9 @@ def format_post(text):
         if h:
             text = text.replace(h, "-")
 
-    # Сшиваем дефисные разрывы
     text = re.sub(r"([а-яёa-z,;:])-\s*\n+\s*([а-яёa-z])", r"\1-\2", text, flags=re.I)
     text = re.sub(r"([а-яёa-z,;:])\s*\n+\s*-([а-яёa-z])", r"\1-\2", text, flags=re.I)
 
-    # Любой эмодзи в середине текста -> новый абзац (если попадётся)
     text = re.sub(rf"(?<=[.!?…])\s+([{EMOJI_CHARS}])", r"\n\n\1", text)
     text = re.sub(rf"[ \t]+([{EMOJI_CHARS}])", r"\n\n\1", text)
     text = re.sub(rf"(?<!\n)([{EMOJI_CHARS}])", r"\n\n\1", text)
@@ -162,8 +157,6 @@ def format_post(text):
             blocks.append(ln)
 
     text = "\n\n".join(blocks)
-
-    # Внутрисловные дефисы -> неразрывный U+2011 (ВК не рвёт слова)
     text = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "‑", text, flags=re.I)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text
@@ -697,7 +690,6 @@ def run_once():
             print("🚫 ИТОГ: поста НЕТ — картинка не получена")
             return False
 
-        # Надпись на картинку НЕ наносим: публикуем чистое изображение
         ok = post_to_vk(text, image_path)
 
         if image_path and os.path.exists(image_path):
