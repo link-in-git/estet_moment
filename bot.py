@@ -620,7 +620,7 @@ def vk_upload_photo(image_path, gid):
             sess.proxies = {}
             sess.headers.update({
                 "User-Agent": ua,
-                "Accept": "application/json, text/javascript, */*; q=0.01",
+                "Accept": "*/*",
                 "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
                 "Origin": "https://vk.com",
                 "Referer": "https://vk.com/",
@@ -629,7 +629,7 @@ def vk_upload_photo(image_path, gid):
             with open(image_path, "rb") as f:
                 r = sess.post(
                     upload_url,
-                    files={"photo": ("photo.jpg", f, "image/jpeg")},
+                    files={"file1": ("upload.jpg", f, "image/jpeg")},
                     timeout=(15, 120),
                 )
 
